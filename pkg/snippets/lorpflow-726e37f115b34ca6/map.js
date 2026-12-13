@@ -1,0 +1,489 @@
+// Map tab (MapLibre GL, WebGL). Everything shown comes from ONE file in Dropbox, layers.json, so API keys are never
+// in this site's source: they are only fetched after signing in. See README for the format.
+//   keys      { name: secret }            referenced as {key:name} inside urls/tokens
+//   basemap   { url, attribution, maxzoom }
+//   pdfMap    { url, zoom, attribution }  tiles used for the location map in form PDFs
+//   groups    [ { id, name, on, layers: [ layer ] } ]   one button on the map per group
+// layer types: geojson-dropbox | geojson | wfs | arcgis-features | arcgis-dynamic | arcgis-tiles | arcgis-image | raster-tiles
+
+import { geo_start, geo_last, geo_current } from './geo.js';
+import { navigate, _platform } from './nav.js';
+const $ = id => document.getElementById(id);
+const LS_GROUPS = 'map_groups_on';
+const GJ = { type: 'FeatureCollection', features: [] };
+const VECTOR_FETCHED = new Set(['wfs', 'arcgis-features']);
+
+let map = null, config = null, configKey = '', files = {}, built = null, meFC = GJ, selFC = GJ, locText = '', configError = '';
+let hits = [], hitIdx = 0;
+let pendingFocus = null, keepPanel = false, panelWired = false;
+const jobNotes = new Map(); // job number -> { state: loading | found | opening | none | error, text }, filled in by Rust
+const notes = new Map(), ctl = new Map(), timers = new Map(), lastData = new Map();
+
+// ---------- helpers ----------
+const resolve = (s, keys) => (typeof s === 'string' ? s.replace(/\{key:([\w-]+)\}/g, (_, k) => (keys && keys[k]) ?? '') : s);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fileByName = (f, name) => { const k = Object.keys(f).find(n => n.toLowerCase() === String(name).toLowerCase()); return k ? f[k] : undefined; };
+function popupHtml(props, fields) {
+  const rows = Object.entries(props || {}).filter(([k, v]) => v != null && v !== '' && (!fields || fields.includes(k))).slice(0, 40)
+    .map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`);
+  return rows.length ? `<table class="attrs">${rows.join('')}</table>` : 'No attributes';
+}
+const GEOM_RANK = { Point: 0, MultiPoint: 0, LineString: 1, MultiLineString: 1 };
+/** Features under a tap -> one entry per real item (a polygon's fill and outline, or tile copies, count once), points first. */
+export function _hits(feats, info) {
+  const seen = new Set(), out = [];
+  for (const f of feats || []) {
+    const it = (info || []).find(i => i.ids.includes(f.layer?.id));
+    if (!it || it.def.popup === false) continue;
+    const key = it.def.id + '|' + (f.id ?? '') + '|' + JSON.stringify(f.properties || {});
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const lab = it.def.label && (typeof it.def.label === 'string' ? it.def.label : it.def.label.field);
+    const val = lab && f.properties && f.properties[lab] != null && f.properties[lab] !== '' ? String(f.properties[lab]) : '';
+    out.push({ name: it.def.name || it.def.id, value: val, props: f.properties || {}, fields: it.def.popupFields, geometry: f.geometry, rank: GEOM_RANK[f.geometry?.type] ?? 2 });
+  }
+  out.sort((a, b) => a.rank - b.rank); // stable: keeps the map's own top-to-bottom order within a kind
+  return _tabNames(out);
+}
+/** The job number of a tapped item: its `job_id` attribute (`job_no` / `job_number` also work), as a number or text like "24017". */
+export function _jobId(props) {
+  const keys = Object.keys(props || {});
+  for (const re of [/^job[ _-]?id$/i, /^job[ _-]?(no|num|number)$/i]) {
+    const k = keys.find(x => re.test(x)), m = k && /\d{1,9}/.exec(String(props[k]));
+    if (m && Number(m[0]) > 0) return Number(m[0]);
+  }
+  return null;
+}
+/** Numbers repeated tab names ("Drainage (1)", "Drainage (2)") and caps the list. */
+function _tabNames(out) {
+  const count = {};
+  out.forEach(h => { h.tab = h.value ? `${h.name}: ${h.value}` : h.name; count[h.tab] = (count[h.tab] || 0) + 1; });
+  const idx = {};
+  out.forEach(h => { if (count[h.tab] > 1) { idx[h.tab] = (idx[h.tab] || 0) + 1; h.tab += ` (${idx[h.tab]})`; } });
+  return out.slice(0, 30);
+}
+
+/** Every item in the synced .geojson files whose job_id (or job_no) is this job, as panel entries. Needs no map: works from the files and layers.json alone. */
+export function _jobHits(cfg, texts, job) {
+  const defs = [], used = new Set();
+  for (const g of cfg?.groups || []) for (const d of g.layers || []) {
+    if (d && d.type === 'geojson-dropbox' && d.path && d.popup !== false) { defs.push(d); used.add(String(d.path).toLowerCase()); }
+  }
+  for (const n of Object.keys(texts || {})) if (!used.has(n.toLowerCase())) defs.push({ id: n, name: 'Job', type: 'geojson-dropbox', path: n }); // a .geojson file with no layer of its own
+  const out = [];
+  for (const d of defs) {
+    let fc; try { fc = JSON.parse(fileByName(texts || {}, d.path) || 'null'); } catch (e) { continue; }
+    const lab = d.label && (typeof d.label === 'string' ? d.label : d.label.field);
+    for (const f of fc?.features || []) {
+      if (_jobId(f.properties) !== job) continue;
+      const v = lab && f.properties && f.properties[lab] != null && f.properties[lab] !== '' ? String(f.properties[lab]) : '';
+      out.push({ name: d.name || d.id, value: v, props: f.properties || {}, fields: d.popupFields, geometry: f.geometry, rank: 0 });
+    }
+  }
+  return _tabNames(out);
+}
+
+/** A single [lon, lat] to go to for any shape: the point itself, the middle of a line, or the centre of an area's outline. null if there is none. */
+export function _centre(g) {
+  if (!g || !g.type) return null;
+  const ok = c => Array.isArray(c) && c.length >= 2 && Number.isFinite(c[0]) && Number.isFinite(c[1]);
+  const mean = pts => { const p = pts.filter(ok); if (!p.length) return null; return [p.reduce((a, c) => a + c[0], 0) / p.length, p.reduce((a, c) => a + c[1], 0) / p.length]; };
+  switch (g.type) {
+    case 'Point': return ok(g.coordinates) ? [g.coordinates[0], g.coordinates[1]] : null;
+    case 'MultiPoint': return mean(g.coordinates || []);
+    case 'LineString': { const c = g.coordinates || []; return ok(c[Math.floor(c.length / 2)]) ? [c[Math.floor(c.length / 2)][0], c[Math.floor(c.length / 2)][1]] : null; }
+    case 'MultiLineString': return _centre({ type: 'LineString', coordinates: (g.coordinates || [])[0] });
+    case 'Polygon': { const r = (g.coordinates || [])[0] || []; return mean(r.length > 1 && r[0][0] === r[r.length - 1][0] && r[0][1] === r[r.length - 1][1] ? r.slice(0, -1) : r); }
+    case 'MultiPolygon': return _centre({ type: 'Polygon', coordinates: (g.coordinates || [])[0] });
+    case 'GeometryCollection': for (const x of g.geometries || []) { const c = _centre(x); if (c) return c; } return null;
+    default: return null;
+  }
+}
+
+function groupsOn() { try { return JSON.parse(localStorage.getItem(LS_GROUPS)) || {}; } catch (e) { return {}; } }
+const isOn = (g, saved) => (g.id in saved ? saved[g.id] : g.on === true);
+
+// ---------- style from layers.json (pure: no browser needed, so it can be tested) ----------
+export function _buildStyle(cfg, fileTexts, saved, me, sel) {
+  const keys = cfg?.keys || {}, sources = {}, layers = [], overlay = [], info = [], labels = {};
+  const bm = cfg?.basemap;
+  if (bm) {
+    sources.basemap = { type: 'raster', tiles: [resolve(bm.url, keys)], tileSize: bm.tileSize || 256, maxzoom: bm.maxzoom ?? 21, attribution: bm.attribution || '' };
+    layers.push({ id: 'basemap', type: 'raster', source: 'basemap' });
+  } else layers.push({ id: 'bg', type: 'background', paint: { 'background-color': '#1b2230' } });
+
+  (cfg?.groups || []).forEach(g => {
+    const vis = isOn(g, saved) ? 'visible' : 'none';
+    (g.layers || []).forEach(d => {
+      if (!d || !d.id || !d.type) return;
+      const src = 'src:' + d.id, ids = [], url = resolve(d.url, keys), tok = d.token ? encodeURIComponent(resolve(d.token, keys)) : '';
+      const zoom = o => Object.assign(o, d.minzoom != null ? { minzoom: d.minzoom } : {}, d.maxzoom != null ? { maxzoom: d.maxzoom } : {});
+      const add = l => { overlay.push(l); ids.push(l.id); };
+      const raster = (tiles, tileSize) => {
+        sources[src] = { type: 'raster', tiles: [tiles], tileSize, attribution: d.attribution || '' };
+        add(zoom({ id: d.id + ':raster', type: 'raster', source: src, layout: { visibility: vis }, paint: { 'raster-opacity': d.opacity ?? 1 } }));
+      };
+      const q = (p, extra) => `${url.replace(/\/$/, '')}/${p}${tok ? (p.includes('?') ? '&' : '?') + 'token=' + tok : ''}${extra || ''}`;
+      switch (d.type) {
+        case 'raster-tiles': raster(url, d.tileSize || 256); break;
+        case 'arcgis-tiles': raster(q('tile/{z}/{y}/{x}'), 256); break;
+        case 'arcgis-dynamic': raster(q('export?bbox={bbox-epsg-3857}&bboxSR=3857&imageSR=3857&size=512,512&format=' + (d.format || 'png32') + '&transparent=true&f=image' + (d.layers ? '&layers=show:' + d.layers.join(',') : '')), 512); break;
+        case 'arcgis-image': raster(q('exportImage?bbox={bbox-epsg-3857}&bboxSR=3857&imageSR=3857&size=512,512&format=png&f=image'), 512); break;
+        case 'geojson-dropbox': case 'geojson': case 'wfs': case 'arcgis-features': {
+          let data = GJ;
+          if (d.type === 'geojson-dropbox') { try { data = JSON.parse(fileByName(fileTexts || {}, d.path) || 'null') || GJ; } catch (e) { data = GJ; } }
+          sources[src] = d.type === 'geojson' ? { type: 'geojson', data: url } : { type: 'geojson', data };
+          const st = Object.assign({ color: '#ff9f0a', width: 2, opacity: 1, fillOpacity: 0.2, radius: 5 }, d.style);
+          const isPoint = ['==', ['geometry-type'], 'Point'], notPoint = ['!=', ['geometry-type'], 'Point'];
+          add(zoom({ id: d.id + ':fill', type: 'fill', source: src, filter: ['==', ['geometry-type'], 'Polygon'], layout: { visibility: vis },
+            paint: { 'fill-color': st.fill || st.color, 'fill-opacity': st.fillOpacity } }));
+          add(zoom({ id: d.id + ':line', type: 'line', source: src, filter: notPoint, layout: { visibility: vis, 'line-cap': 'round', 'line-join': 'round' },
+            paint: Object.assign({ 'line-color': st.color, 'line-width': st.width, 'line-opacity': st.opacity }, st.dash ? { 'line-dasharray': st.dash } : {}) }));
+          add(zoom({ id: d.id + ':circle', type: 'circle', source: src, filter: isPoint, layout: { visibility: vis },
+            paint: { 'circle-radius': st.radius, 'circle-color': st.fill || st.color, 'circle-stroke-color': st.stroke || '#ffffff', 'circle-stroke-width': st.strokeWidth ?? 1.5, 'circle-opacity': st.opacity } }));
+          if (d.label) {
+            const lab = typeof d.label === 'string' ? { field: d.label } : d.label;
+            labels[d.id] = lab;
+            const img = ['concat', 'lbl:', d.id, ':', ['to-string', ['get', lab.field]]];
+            const lz = o => (lab.minzoom != null ? Object.assign(o, { minzoom: lab.minzoom }) : o);
+            add(zoom(lz({ id: d.id + ':label-pt', type: 'symbol', source: src, filter: ['all', ['has', lab.field], isPoint],
+              layout: { visibility: vis, 'icon-image': img, 'icon-anchor': 'left', 'icon-offset': [(st.radius || 5) + 3, 0], 'icon-padding': 2 } })));
+            add(zoom(lz({ id: d.id + ':label', type: 'symbol', source: src, filter: ['all', ['has', lab.field], notPoint],
+              layout: { visibility: vis, 'icon-image': img, 'icon-anchor': 'center', 'icon-padding': 2 } })));
+          }
+          break;
+        }
+        default: return;
+      }
+      info.push({ group: g.id, def: Object.assign({}, d, { url }), ids, src });
+    });
+  });
+
+  // images first, then points/lines/areas/labels, so job labels are never hidden under a raster layer
+  layers.push(...overlay.filter(l => l.type === 'raster'), ...overlay.filter(l => l.type !== 'raster'));
+
+  // the item(s) selected by tapping: outlined on top of everything except your own position
+  sources.sel = { type: 'geojson', data: sel || GJ };
+  layers.push({ id: 'sel-fill', type: 'fill', source: 'sel', filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'fill-color': '#00e5ff', 'fill-opacity': 0.18 } });
+  layers.push({ id: 'sel-line', type: 'line', source: 'sel', filter: ['!=', ['geometry-type'], 'Point'], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#00e5ff', 'line-width': 4 } });
+  layers.push({ id: 'sel-pt', type: 'circle', source: 'sel', filter: ['==', ['geometry-type'], 'Point'], paint: { 'circle-radius': 11, 'circle-color': '#00e5ff', 'circle-opacity': 0.2, 'circle-stroke-color': '#00e5ff', 'circle-stroke-width': 3 } });
+
+  // your position: a dot plus an accuracy circle whose radius is metres -> pixels at every zoom
+  sources.me = { type: 'geojson', data: me || GJ };
+  layers.push({ id: 'me-acc', type: 'circle', source: 'me', paint: {
+    'circle-radius': ['interpolate', ['exponential', 2], ['zoom'], 0, ['get', 'r0'], 24, ['*', ['get', 'r0'], 16777216]],
+    'circle-color': '#0a84ff', 'circle-opacity': 0.14, 'circle-stroke-color': '#0a84ff', 'circle-stroke-width': 1, 'circle-pitch-scale': 'map' } });
+  layers.push({ id: 'me-dot', type: 'circle', source: 'me', paint: { 'circle-radius': 8, 'circle-color': '#0a84ff', 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 3 } });
+  return { style: { version: 8, sources, layers }, info, labels };
+}
+
+// ---------- features fetched for the visible area (WFS, ArcGIS feature layers) ----------
+const mercToLonLat = (x, y) => [x / 20037508.34 * 180, (2 * Math.atan(Math.exp(y / 6378137)) - Math.PI / 2) * 180 / Math.PI];
+function reproject(c) {
+  if (typeof c[0] === 'number') return Math.abs(c[0]) > 180 || Math.abs(c[1]) > 90 ? mercToLonLat(c[0], c[1]) : [c[0], c[1]];
+  return c.map(reproject);
+}
+export function _fixCoords(fc) { (fc.features || []).forEach(f => { if (f.geometry && f.geometry.coordinates) f.geometry.coordinates = reproject(f.geometry.coordinates); }); return fc; }
+
+export function _bboxUrl(d, b) {
+  const [[w, s], [e, n]] = [b[0], b[1]], max = d.maxFeatures ?? 1000;
+  if (d.type === 'wfs') {
+    const toM = (lon, lat) => [lon * 20037508.34 / 180, Math.log(Math.tan((90 + lat) * Math.PI / 360)) * 6378137];
+    const [x1, y1] = toM(w, s), [x2, y2] = toM(e, n), u = new URL(d.url, location.href), p = u.searchParams, v = String(d.version || '2.0.0'), v1 = v.startsWith('1.');
+    const name = d.typeName || p.get('typeNames') || p.get('typeName');
+    if (!name) throw new Error('no WFS layer name');
+    ['typeName', 'typeNames', 'bbox', 'count', 'maxFeatures', 'outputFormat', 'srsName', 'version', 'request', 'service'].forEach(k => { p.delete(k); p.delete(k.toUpperCase()); });
+    p.set('service', 'WFS'); p.set('version', v); p.set('request', 'GetFeature'); p.set(v1 ? 'typeName' : 'typeNames', name);
+    p.set('outputFormat', d.outputFormat || 'application/json'); p.set('srsName', 'EPSG:3857'); p.set('bbox', [x1, y1, x2, y2, 'EPSG:3857'].join(','));
+    p.set(v1 ? 'maxFeatures' : 'count', max);
+    return u;
+  }
+  const u = new URL(d.url.replace(/\/$/, '') + '/query'), p = u.searchParams;
+  p.set('f', 'geojson'); p.set('where', d.where || '1=1'); p.set('outFields', '*'); p.set('returnGeometry', 'true');
+  p.set('geometry', [w, s, e, n].join(',')); p.set('geometryType', 'esriGeometryEnvelope'); p.set('inSR', '4326'); p.set('outSR', '4326');
+  p.set('spatialRel', 'esriSpatialRelIntersects'); p.set('resultRecordCount', max);
+  if (d.token) p.set('token', d.token);
+  return u;
+}
+
+function setNote(name, text) { if (text) notes.set(name, text); else notes.delete(name); renderNote(); }
+function renderNote() { const n = $('map-note'); if (n) n.textContent = [locText, ...[...notes].map(([k, v]) => `${k}: ${v}`)].filter(Boolean).slice(0, 3).join(' · '); }
+
+async function refresh(item) {
+  const d = item.def, name = d.name || d.id, minz = d.minzoom ?? (d.type === 'wfs' ? 13 : 12);
+  if (ctl.has(d.id)) ctl.get(d.id).abort();
+  const grp = (config.groups || []).find(g => g.id === item.group);
+  if (!grp || !isOn(grp, groupsOn())) { setNote(name, ''); return; }
+  if (map.getZoom() < minz) { setNote(name, `zoom in (${minz}+)`); return; }
+  const c = new AbortController(); ctl.set(d.id, c);
+  try {
+    setNote(name, 'loading…');
+    const r = await fetch(_bboxUrl(d, map.getBounds().toArray()), { signal: c.signal });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const data = await r.json().catch(() => { throw new Error('not GeoJSON'); });
+    if (!Array.isArray(data.features)) throw new Error(data.error?.message || 'not GeoJSON');
+    map.getSource(item.src)?.setData(_fixCoords(data));
+    setNote(name, data.features.length >= (d.maxFeatures ?? 1000) ? 'first ' + data.features.length + ', zoom in for more' : '');
+  } catch (e) {
+    if (e.name !== 'AbortError') setNote(name, 'failed: ' + e.message + (/fetch|network/i.test(e.message) ? ' (server may not allow browser access)' : ''));
+  }
+}
+function refreshAll() {
+  (built?.info || []).filter(i => VECTOR_FETCHED.has(i.def.type)).forEach(i => {
+    clearTimeout(timers.get(i.def.id)); timers.set(i.def.id, setTimeout(() => refresh(i), 350));
+  });
+}
+
+// ---------- labels are drawn as small images, so no font server is needed and macrons etc. just work ----------
+function labelImage(id) {
+  const m = /^lbl:([^:]+):([\s\S]*)$/.exec(id);
+  if (!m || !built) return null;
+  const lab = built.labels[m[1]] || {}, text = m[2], dpr = Math.min(window.devicePixelRatio || 1, 3), size = lab.size || 13;
+  const font = `${lab.bold === false ? '' : '700 '}${size * dpr}px system-ui, -apple-system, "Segoe UI", sans-serif`;
+  const c = document.createElement('canvas'), g = c.getContext('2d');
+  g.font = font;
+  const pad = Math.ceil(3 * dpr), w = Math.ceil(g.measureText(text).width) + 2 * pad, h = Math.ceil(size * dpr * 1.3) + 2 * pad;
+  c.width = w; c.height = h;
+  g.font = font; g.textBaseline = 'middle'; g.lineJoin = 'round'; g.lineWidth = 3 * dpr;
+  g.strokeStyle = lab.halo || '#000000'; g.strokeText(text, pad, h / 2);
+  g.fillStyle = lab.color || '#ffffff'; g.fillText(text, pad, h / 2);
+  return { data: g.getImageData(0, 0, w, h), pixelRatio: dpr };
+}
+
+// ---------- tap an item: info panel at the bottom (tabs when several items are under the finger) ----------
+function setHighlight(h) {
+  selFC = h ? { type: 'FeatureCollection', features: [{ type: 'Feature', properties: {}, geometry: h.geometry }] } : GJ;
+  map?.getSource('sel')?.setData(selFC);
+}
+function closePanel() {
+  hits = []; hitIdx = 0; jobNotes.clear();
+  const p = $('map-panel'); if (p) p.hidden = true;
+  $('tab-maps')?.classList.remove('has-panel');
+  setHighlight(null);
+}
+function renderPanel() {
+  const tabs = $('map-panel-tabs'), body = $('map-panel-body'), h = hits[hitIdx];
+  tabs.hidden = hits.length < 2;
+  tabs.replaceChildren(...hits.map((x, i) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.id = 'mp-tab-' + i; b.className = 'mp-tab'; b.textContent = x.tab;
+    b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(i === hitIdx)); b.tabIndex = i === hitIdx ? 0 : -1;
+    if (i === hitIdx) b.setAttribute('aria-controls', 'map-panel-body');
+    b.onclick = () => selectHit(i);
+    return b;
+  }));
+  const job = _jobId(h.props);
+  body.innerHTML = `<h3 class="mp-title">${esc(h.value ? `${h.name}: ${h.value}` : h.name)}</h3>` + (h.note ? `<p class="hint mp-note">${esc(h.note)}</p>` : '') + (job ? '<div id="mp-job" class="mp-job" aria-live="polite"></div>' : '') + popupHtml(h.props, h.fields);
+  if (job) lookUpNotes(job);
+  body.setAttribute('aria-labelledby', 'mp-tab-' + hitIdx);
+  tabs.children[hitIdx]?.scrollIntoView?.({ inline: 'nearest', block: 'nearest' });
+  body.scrollTop = 0;
+}
+// Job Notes: Rust finds the job's folder in Dropbox and the notes .docx inside it (names are matched loosely), then opens it in the document viewer.
+function lookUpNotes(job) {
+  if (!jobNotes.has(job)) { jobNotes.set(job, { state: 'loading', text: '' }); window.dispatchEvent(new CustomEvent('job-notes-find', { detail: { job } })); }
+  renderJob();
+}
+function renderJob() {
+  const box = $('mp-job'), h = hits[hitIdx], job = h && _jobId(h.props), n = job && jobNotes.get(job);
+  if (!box || !n) return;
+  const btn = (label, cls, onclick, disabled) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = cls; b.textContent = label; b.onclick = onclick; b.disabled = !!disabled;
+    return b;
+  };
+  const say = (text, cls) => { const p = document.createElement('p'); p.className = 'hint' + (cls ? ' ' + cls : ''); p.textContent = text; return p; };
+  const row = document.createElement('div'); row.className = 'mp-actions';
+  const notes = ev => () => window.dispatchEvent(new CustomEvent('job-notes-' + ev, { detail: { job } }));
+  let status = null;
+  if (n.state === 'found') { row.append(btn('Job Notes', 'primary', notes('open'))); if (!/^job notes\.docx$/i.test(n.text)) status = say(n.text); }
+  else if (n.state === 'opening') row.append(btn('Opening…', 'primary', null, true));
+  else if (n.state === 'loading') status = say('Looking for Job Notes…');
+  else if (n.state === 'none') status = say(n.text);
+  else { status = say(n.text || 'Could not look for Job Notes', 'err'); row.append(btn('Try again', 'primary', () => { jobNotes.delete(job); lookUpNotes(job); })); }
+  // H&S: open the Health & Safety form with this job filled in (xform.js listens)
+  row.append(btn('H&S', '', () => document.dispatchEvent(new CustomEvent('job-hs', { detail: { job } }))));
+  // Map and Navigate: where this job is (its point, or the middle of its outline)
+  const c = _centre(h.geometry);
+  if (c) {
+    row.append(btn('Map', '', () => jumpToMap(c)));
+    if (_platform()) row.append(btn('Navigate', '', () => navigate(c[1], c[0], h.value || h.name)));
+  } else if (!status) status = say('This job is not on the map');
+  box.replaceChildren(row, ...(status ? [status] : []));
+}
+
+/** Show the map at this spot (the info panel stays open, the item stays outlined). */
+function jumpToMap(c) {
+  pendingFocus = { lon: c[0], lat: c[1] };
+  keepPanel = true; // changing tab normally closes the panel
+  const nav = $('nav-maps');
+  if (nav) nav.click(); else map_shown();
+  keepPanel = false;
+}
+function applyFocus() {
+  if (!pendingFocus || !map) return;
+  const f = pendingFocus; pendingFocus = null;
+  map.resize();
+  map.jumpTo({ center: [f.lon, f.lat], zoom: Math.max(map.getZoom(), 17) });
+  const p = $('map-panel'), narrow = matchMedia('(max-width:699px)').matches;
+  if (narrow && p && !p.hidden) map.panBy([0, p.offsetHeight / 2], { duration: 0 }); // the panel covers the lower part: put the job in the middle of what is left
+}
+
+/** A job number was tapped somewhere (the schedule): open the same info panel as for a tap on the map, found by job_id. */
+export function open_job(d) {
+  const job = Number(d?.job);
+  if (!Number.isInteger(job) || job <= 0) return;
+  let list = _jobHits(config, files, job);
+  const when = d.date ? new Date(d.date + 'T12:00').toLocaleDateString('en-NZ', { weekday: 'short', day: 'numeric', month: 'short' }) : '';
+  const note = [d.location, d.task, when, d.struck ? 'struck through on the schedule' : ''].filter(Boolean).join(' · ');
+  if (!list.length) { // not on the map (no point for this job): still show the job, with its notes
+    const props = { job_id: job }; if (d.location) props.location = d.location; if (d.task) props.task = d.task; if (when) props.date = when;
+    list = [{ name: 'Job', value: String(job), props, fields: undefined, geometry: null, tab: 'Job ' + job }];
+  }
+  list.forEach(h => { h.note = note; });
+  openPanel(list, null);
+}
+
+/** Called by Rust with how the lookup went (see map_job_notes in lib.rs). Ignored if the panel has since been closed. */
+export function map_job_notes(job, state, text) {
+  if (!jobNotes.has(job)) return;
+  jobNotes.set(job, { state, text });
+  renderJob();
+}
+function selectHit(i) {
+  hitIdx = Math.max(0, Math.min(hits.length - 1, i));
+  renderPanel(); setHighlight(hits[hitIdx]);
+  $('mp-tab-' + hitIdx)?.focus({ preventScroll: true });
+}
+function openPanel(list, point) {
+  wirePanel();
+  hits = list; hitIdx = 0;
+  $('map-panel').hidden = false; $('tab-maps').classList.add('has-panel');
+  renderPanel(); setHighlight(hits[0]);
+  if (!point || !map) return;
+  // phone layout: the panel covers the bottom of the map, so slide the map up if the tapped spot would be hidden
+  requestAnimationFrame(() => {
+    const ph = $('map-panel').offsetHeight, H = map.getContainer().clientHeight;
+    if (matchMedia('(max-width:699px)').matches && point.y > H - ph - 40) map.panBy([0, point.y - (H - ph) / 2], { duration: 300 });
+  });
+}
+function wirePanel() {
+  if (panelWired) return; panelWired = true;
+  $('map-panel-close').addEventListener('click', closePanel);
+  $('map-panel-tabs').addEventListener('keydown', e => {
+    const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+    if (d) { e.preventDefault(); selectHit((hitIdx + d + hits.length) % hits.length); }
+  });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && hits.length) closePanel(); });
+  if (window.ResizeObserver) new ResizeObserver(() => $('tab-maps').style.setProperty('--panel-h', $('map-panel').offsetHeight + 'px')).observe($('map-panel'));
+}
+
+// ---------- map ----------
+function applyConfig() {
+  const saved = groupsOn();
+  closePanel();
+  built = _buildStyle(config, files, saved, meFC, selFC);
+  if (map) map.setStyle(built.style);
+  renderChips();
+}
+
+function renderChips() {
+  const box = $('map-groups'), saved = groupsOn();
+  box.replaceChildren();
+  (config?.groups || []).forEach(g => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'chip'; b.textContent = g.name || g.id;
+    b.setAttribute('aria-pressed', String(isOn(g, saved)));
+    b.onclick = () => {
+      const s = groupsOn(), on = !isOn(g, s); s[g.id] = on; localStorage.setItem(LS_GROUPS, JSON.stringify(s));
+      b.setAttribute('aria-pressed', String(on));
+      (built?.info || []).filter(i => i.group === g.id).forEach(i => i.ids.forEach(id => { if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none'); }));
+      refreshAll();
+    };
+    box.append(b);
+  });
+}
+
+/** Called by Rust with every file synced from Dropbox ({ name: text }); picks out layers.json and the GeoJSON files. */
+export function map_config(all) {
+  const text = fileByName(all, 'layers.json');
+  const geo = Object.fromEntries(Object.entries(all).filter(([n]) => /\.geojson$/i.test(n)));
+  let next = null; configError = '';
+  if (text) { try { next = JSON.parse(text); } catch (e) { configError = 'layers.json could not be read: ' + e.message; } }
+  const key = JSON.stringify(next);
+  const changedConfig = key !== configKey;
+  const changedFiles = Object.keys(geo).filter(n => geo[n] !== files[n]);
+  files = geo; config = next; configKey = key;
+  if (!map) return;
+  if (changedConfig) { applyConfig(); }
+  else changedFiles.forEach(n => (built?.info || []).filter(i => i.def.type === 'geojson-dropbox' && String(i.def.path).toLowerCase() === n.toLowerCase())
+    .forEach(i => { try { map.getSource(i.src)?.setData(JSON.parse(geo[n])); } catch (e) { /* bad file: keep what is shown */ } }));
+  if (configError) { locText = configError; renderNote(); }
+}
+
+/** The tile source used for the location map inside PDFs. */
+export function map_pdf_source() {
+  const k = config?.keys, p = config?.pdfMap;
+  return p ? { url: resolve(p.url, k), zoom: p.zoom ?? 17, attribution: p.attribution || '' }
+    : { url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', zoom: 17, attribution: '© OpenStreetMap contributors' };
+}
+
+// The blue dot follows the app's one live position (geo.js), so it moves as you walk; the locate button just centres on it.
+let lastAcc = null;
+function showMe(f) {
+  meFC = { type: 'FeatureCollection', features: [{ type: 'Feature', properties: { r0: f.acc / (78271.517 * Math.cos(f.lat * Math.PI / 180)) }, geometry: { type: 'Point', coordinates: [f.lon, f.lat] } }] };
+  map?.getSource('me')?.setData(meFC);
+  const a = Math.round(f.acc);
+  if (a !== lastAcc) { lastAcc = a; locText = 'Live position, accurate to about ' + a + ' m'; renderNote(); }
+}
+if (typeof window !== 'undefined') {
+  window.addEventListener('geo-fix', e => showMe(e.detail));
+  window.addEventListener('geo-lost', e => { locText = 'Could not get your location: ' + e.detail.message; renderNote(); });
+}
+function locate(centre) {
+  geo_start();
+  const go = f => { showMe(f); if (centre) map.easeTo({ center: [f.lon, f.lat], zoom: Math.max(map.getZoom(), 17), duration: 600 }); };
+  const f = geo_last();
+  if (f) return go(f);
+  geo_current(15000, 30000).then(([lat, lon, , acc]) => go({ lat, lon, acc }), e => { locText = 'Could not get your location: ' + e; renderNote(); });
+}
+
+export function map_shown() {
+  const ml = window.maplibregl, box = $('map');
+  if (!ml) { box.textContent = 'The map library did not load. Check your connection and reload.'; return; }
+  if (!map) {
+    built = _buildStyle(config, files, groupsOn(), meFC, selFC);
+    // No zoom buttons and no rotation: pinch / double-tap / scroll to zoom, drag to pan, north always up.
+    map = new ml.Map({ container: box, style: built.style, center: [173, -41], zoom: 4.5, attributionControl: { compact: true },
+      dragRotate: false, pitchWithRotate: false, touchPitch: false, maxZoom: 22, fadeDuration: 0 });
+    map.touchZoomRotate.disableRotation();
+    map.on('styleimagemissing', e => { if (!map.hasImage(e.id)) { const im = labelImage(e.id); if (im) map.addImage(e.id, im.data, { pixelRatio: im.pixelRatio }); } });
+    map.on('error', e => {
+      const it = (built?.info || []).find(i => i.src === e.sourceId);
+      if (!it) return;
+      const name = it.def.name || it.def.id;
+      setNote(name, 'could not load (the service may block browser access)');
+      setTimeout(() => setNote(name, ''), 8000);
+    });
+    map.on('moveend', refreshAll);
+    map.on('style.load', refreshAll);
+    map.on('click', e => {
+      const ids = (built?.info || []).filter(i => i.def.popup !== false).flatMap(i => i.ids).filter(id => !id.endsWith(':raster') && map.getLayer(id));
+      const list = ids.length ? _hits(map.queryRenderedFeatures([[e.point.x - 10, e.point.y - 10], [e.point.x + 10, e.point.y + 10]], { layers: ids }), built.info) : [];
+      if (list.length) openPanel(list, e.point); else closePanel(); // tapping empty map dismisses the panel
+    });
+    $('map-locate').addEventListener('click', () => locate(true));
+    wirePanel();
+    renderChips();
+    if (!config) { locText = 'Map layers load from Dropbox after sign-in'; renderNote(); }
+    locate(!pendingFocus);
+  }
+  setTimeout(() => map.resize(), 0); // the container was hidden while it was created
+  applyFocus();
+}
+
+if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+  window.addEventListener('job-open', e => open_job(e.detail));
+  // leaving for another tab closes the panel (except when the panel itself sent us to the map)
+  document.addEventListener('click', e => { if (e.target.closest?.('#bottom button') && !keepPanel && hits.length) closePanel(); }, true);
+}
