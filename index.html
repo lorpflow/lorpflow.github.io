@@ -75,10 +75,13 @@ main{padding-bottom:calc(var(--bar) + 2.5rem + env(safe-area-inset-bottom))}
 #tab-maps{position:fixed;left:0;right:0;top:0;bottom:calc(var(--bar) + env(safe-area-inset-bottom));z-index:1;background:var(--bg)}
 #map{position:absolute;inset:0}
 #map-locate{position:absolute;right:.75rem;bottom:2.4rem;z-index:1000;width:2.75rem;height:2.75rem;min-height:0;padding:0;border-radius:50%;display:grid;place-items:center;box-shadow:0 1px 4px rgba(0,0,0,.4)}
-#map-groups{position:absolute;left:.6rem;right:.6rem;top:.6rem;z-index:5;display:flex;gap:.5rem;overflow-x:auto;padding-bottom:.25rem;scrollbar-width:none}
+#map-groups{position:absolute;left:.6rem;top:.6rem;bottom:.6rem;z-index:5;display:flex;flex-direction:column;align-items:flex-start;gap:.55rem;overflow-y:auto;padding:2px;scrollbar-width:none;pointer-events:none}
+#map-groups>*{pointer-events:auto}
 #map-groups::-webkit-scrollbar{display:none}
-.chip{flex:none;min-height:2.5rem;padding:.4rem 1rem;border-radius:999px;font-weight:600;background:rgba(22,29,43,.88);color:#fff;border:1px solid rgba(255,255,255,.35)}
-.chip[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:var(--on-acc)}
+.map-grp{flex:none;width:2.75rem;height:2.75rem;min-height:0;padding:0;border-radius:50%;display:grid;place-items:center;background:rgba(22,29,43,.88);color:#fff;border:1px solid rgba(255,255,255,.35);box-shadow:0 1px 4px rgba(0,0,0,.4)}
+.map-grp[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:var(--on-acc)}
+.map-grp svg{width:1.45rem;height:1.45rem;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.map-grp span{font-size:1.15rem;line-height:1;font-weight:700}
 .map-panel{position:fixed;left:0;right:0;bottom:calc(var(--bar) + env(safe-area-inset-bottom));z-index:6;max-height:50%;display:flex;flex-direction:column;background:var(--card);color:var(--ink);border-top:1px solid var(--line);border-radius:1rem 1rem 0 0;box-shadow:0 -2px 12px rgba(0,0,0,.35)}
 #map-panel-close{position:absolute;top:.3rem;right:.4rem;z-index:1;width:2.5rem;height:2.5rem;min-height:0;padding:0;border:0;background:none;font-size:1.6rem;line-height:1;color:var(--mut)}
 #map-panel-tabs{display:flex;gap:.4rem;overflow-x:auto;padding:.55rem 3rem .4rem .6rem;scrollbar-width:none;flex:none}
@@ -109,6 +112,7 @@ main{padding-bottom:calc(var(--bar) + 2.5rem + env(safe-area-inset-bottom))}
 #scan p{margin:0;padding:.75rem 1rem;text-align:center;color:#fff}
 #scan button{margin:0 1rem 1rem}
 .attrs{border-collapse:collapse;font-size:.85rem}.attrs th{text-align:left;padding:0 .6rem 0 0;vertical-align:top;white-space:nowrap}.attrs td{word-break:break-word}
+.map-note:empty{display:none}
 .map-note{position:absolute;left:.5rem;bottom:.5rem;z-index:1000;margin:0;padding:.2rem .55rem;background:rgba(0,0,0,.65);color:#fff;font-size:.8rem;border-radius:.4rem}
 .warn.err{color:var(--err)}
 .pick{display:flex;gap:.5rem;align-items:center;margin:.5rem 0}
@@ -263,6 +267,7 @@ details.qerr summary{cursor:pointer}
     <div id="tab-settings" hidden>
       <h2>Settings</h2>
       <p>Signed in with Dropbox on this device.</p>
+      <p id="map-credits" class="hint" hidden></p>
       <button id="logout-btn">Sign out</button>
     </div>
     <section id="map-panel" class="map-panel" hidden aria-label="Selected map item">

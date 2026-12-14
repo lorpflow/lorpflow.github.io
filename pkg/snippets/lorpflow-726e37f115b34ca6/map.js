@@ -3,7 +3,7 @@
 //   keys      { name: secret }            referenced as {key:name} inside urls/tokens
 //   basemap   { url, attribution, maxzoom }
 //   pdfMap    { url, zoom, attribution }  tiles used for the location map in form PDFs
-//   groups    [ { id, name, on, layers: [ layer ] } ]   one button on the map per group
+//   groups    [ { id, name, on, icon?, layers: [ layer ] } ]   one round symbol down the left of the map per group; icon = pin | drop | contours | mark | layers, or an emoji / 1-3 letters (else chosen from the id and name)
 // layer types: geojson-dropbox | geojson | wfs | arcgis-features | arcgis-dynamic | arcgis-tiles | arcgis-image | raster-tiles
 
 import { geo_start, geo_last, geo_current } from './geo.js';
@@ -214,16 +214,15 @@ async function refresh(item) {
   if (ctl.has(d.id)) ctl.get(d.id).abort();
   const grp = (config.groups || []).find(g => g.id === item.group);
   if (!grp || !isOn(grp, groupsOn())) { setNote(name, ''); return; }
-  if (map.getZoom() < minz) { setNote(name, `zoom in (${minz}+)`); return; }
+  if (map.getZoom() < minz) { setNote(name, ''); return; } // too far out for this layer: nothing is fetched, and nothing is said
   const c = new AbortController(); ctl.set(d.id, c);
   try {
-    setNote(name, 'loading…');
     const r = await fetch(_bboxUrl(d, map.getBounds().toArray()), { signal: c.signal });
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const data = await r.json().catch(() => { throw new Error('not GeoJSON'); });
     if (!Array.isArray(data.features)) throw new Error(data.error?.message || 'not GeoJSON');
     map.getSource(item.src)?.setData(_fixCoords(data));
-    setNote(name, data.features.length >= (d.maxFeatures ?? 1000) ? 'first ' + data.features.length + ', zoom in for more' : '');
+    setNote(name, '');
   } catch (e) {
     if (e.name !== 'AbortError') setNote(name, 'failed: ' + e.message + (/fetch|network/i.test(e.message) ? ' (server may not allow browser access)' : ''));
   }
@@ -388,12 +387,49 @@ function applyConfig() {
   renderChips();
 }
 
+// ---------- the layer groups: one round symbol each, down the left-hand side ----------
+const ICONS = { // 24x24, stroked with the button's colour
+  pin: '<path d="M12 21s-6.5-6.2-6.5-11a6.5 6.5 0 0 1 13 0c0 4.8-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.4"/>',
+  drop: '<path d="M12 3.5s6 6.4 6 10.6a6 6 0 0 1-12 0C6 9.9 12 3.5 12 3.5z"/>',
+  contours: '<path d="M3 7.5c3-3 5 3 9 0s6-3 9 0"/><path d="M3 12.5c3-3 5 3 9 0s6-3 9 0"/><path d="M3 17.5c3-3 5 3 9 0s6-3 9 0"/>',
+  mark: '<path d="M12 4l8 15H4z"/><circle cx="12" cy="14" r="1.5" fill="currentColor"/>',
+  layers: '<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 12.5l9 5 9-5"/><path d="M3 16.5l9 5 9-5"/>',
+};
+const ICON_WORDS = [['pin', /job|site|project/i], ['drop', /drain|storm|sewer|waste|water|pipe|manhole/i], ['contours', /contour|height|elev|topo|level|terrain/i], ['mark', /survey|mark|control|bench|trig|cadastr/i]];
+
+/** The symbol for a layer group. `"icon"` in layers.json picks one by name (pin, drop, contours, mark, layers) or is shown as it is (an emoji or 1-3 letters);
+ *  without it the id and name are matched for the usual words, and anything else gets the layers symbol. */
+export function _groupIcon(g) {
+  const want = String(g?.icon ?? '').trim();
+  if (want && ICONS[want.toLowerCase()]) return { kind: 'svg', name: want.toLowerCase(), svg: ICONS[want.toLowerCase()] };
+  if (want) return { kind: 'text', text: [...want].slice(0, 3).join('') };
+  const hay = `${g?.id ?? ''} ${g?.name ?? ''}`;
+  const name = (ICON_WORDS.find(([, re]) => re.test(hay)) || ['layers'])[0];
+  return { kind: 'svg', name, svg: ICONS[name] };
+}
+
+/** The data credits (LINZ, OpenStreetMap, ...) in plain text for the Settings screen, from the basemap and layer definitions in layers.json. */
+export function _credits(cfg) {
+  const plain = h => String(h || '').replace(/<[^>]*>/g, '').replace(/&copy;/gi, '©').replace(/&amp;/g, '&').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
+  const all = [cfg?.basemap?.attribution, ...(cfg?.groups || []).flatMap(g => (g.layers || []).map(l => l.attribution))];
+  return [...new Set(all.map(plain).filter(Boolean))];
+}
+function renderCredits() {
+  const p = $('map-credits'); if (!p) return;
+  const list = _credits(config);
+  p.textContent = list.length ? 'Map data: ' + list.join(' · ') + ' · Map software: MapLibre' : '';
+  p.hidden = !list.length;
+}
+
 function renderChips() {
+  renderCredits();
   const box = $('map-groups'), saved = groupsOn();
   box.replaceChildren();
   (config?.groups || []).forEach(g => {
-    const b = document.createElement('button');
-    b.type = 'button'; b.className = 'chip'; b.textContent = g.name || g.id;
+    const b = document.createElement('button'), ic = _groupIcon(g), label = g.name || g.id;
+    b.type = 'button'; b.className = 'map-grp'; b.title = label; b.setAttribute('aria-label', label);
+    if (ic.kind === 'svg') b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${ic.svg}</svg>`; // (fixed strings above, never the config's text)
+    else { const t = document.createElement('span'); t.textContent = ic.text; b.append(t); }
     b.setAttribute('aria-pressed', String(isOn(g, saved)));
     b.onclick = () => {
       const s = groupsOn(), on = !isOn(g, s); s[g.id] = on; localStorage.setItem(LS_GROUPS, JSON.stringify(s));
@@ -430,12 +466,10 @@ export function map_pdf_source() {
 }
 
 // The blue dot follows the app's one live position (geo.js), so it moves as you walk; the locate button just centres on it.
-let lastAcc = null;
 function showMe(f) {
   meFC = { type: 'FeatureCollection', features: [{ type: 'Feature', properties: { r0: f.acc / (78271.517 * Math.cos(f.lat * Math.PI / 180)) }, geometry: { type: 'Point', coordinates: [f.lon, f.lat] } }] };
   map?.getSource('me')?.setData(meFC);
-  const a = Math.round(f.acc);
-  if (a !== lastAcc) { lastAcc = a; locText = 'Live position, accurate to about ' + a + ' m'; renderNote(); }
+  if (locText.startsWith('Could not get your location')) { locText = ''; renderNote(); } // (the accuracy is no longer shown: only real problems are)
 }
 if (typeof window !== 'undefined') {
   window.addEventListener('geo-fix', e => showMe(e.detail));
@@ -455,7 +489,7 @@ export function map_shown() {
   if (!map) {
     built = _buildStyle(config, files, groupsOn(), meFC, selFC);
     // No zoom buttons and no rotation: pinch / double-tap / scroll to zoom, drag to pan, north always up.
-    map = new ml.Map({ container: box, style: built.style, center: [173, -41], zoom: 4.5, attributionControl: { compact: true },
+    map = new ml.Map({ container: box, style: built.style, center: [173, -41], zoom: 4.5, attributionControl: false,
       dragRotate: false, pitchWithRotate: false, touchPitch: false, maxZoom: 22, fadeDuration: 0 });
     map.touchZoomRotate.disableRotation();
     map.on('styleimagemissing', e => { if (!map.hasImage(e.id)) { const im = labelImage(e.id); if (im) map.addImage(e.id, im.data, { pixelRatio: im.pixelRatio }); } });
