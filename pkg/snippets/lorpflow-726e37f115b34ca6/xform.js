@@ -100,16 +100,6 @@ export function nz_stamp(ms) {
   return `${p.year}${p.month}${p.day}_${p.hour}${p.minute}${p.second}_${String((Math.floor(ms) % 1000 + 1000) % 1000).padStart(3, '0')}`;
 }
 
-/** Rust reports what happened to the submission: a note, and (when the PDF was built) a link to open it. */
-export function form_done(note, pdfUrl, pdfName) {
-  const n = document.getElementById('form-done-note');
-  if (n) n.textContent = note;
-  if (pdfUrl && n) {
-    const a = make('a', 'pdf-link', 'Open PDF'); a.href = pdfUrl; a.target = '_blank'; a.rel = 'noopener'; a.download = pdfName || 'form.pdf';
-    n.after(a);
-  }
-}
-
 // ---------- module state (what Rust talks to) ----------
 
 let raw = {};          // file name -> text, exactly as synced from Dropbox
@@ -117,6 +107,7 @@ let files = {};        // raw, plus a jobs_today.csv built from currentJobs.json
 let sel = null;        // selected form file
 let view = null;       // the form currently on screen: { el, name, dirty }
 let wired = false;
+const notesState = new Map(); // job number -> { state: loading | found | opening | none | error, text }: how the Job Notes lookup went (Rust answers through map.js)
 
 const signature = (f, name) => (f[name] || '') + '\u0001' +
   Object.keys(f).filter(n => /\.csv$/i.test(n)).sort().map(n => n + '\u0002' + f[n]).join('\u0001');
@@ -175,6 +166,16 @@ if (typeof document !== 'undefined') {
   document.addEventListener('job-hs', e => { // fired by the job panel (map.js)
     if (e.detail?.job) form_job(e.detail.job);
     document.getElementById('nav-form')?.click();
+  });
+}
+
+// Rust tells (through map.js) how a Job Notes lookup went; the form's "Job Notes Checked" question shows it.
+if (typeof document !== 'undefined') {
+  document.addEventListener('job-notes-state', e => {
+    const d = e.detail || {};
+    if (!d.job) return;
+    notesState.set(Number(d.job), { state: d.state, text: d.text || '' });
+    view?.renderNotes?.();
   });
 }
 
@@ -449,6 +450,47 @@ function buildView(xml, csvs, restart) {
     return result;
   }
 
+  // "Job Notes Checked": under the tick box, whether the chosen job has Job Notes (looked up from the job number in the first question,
+  // "Other" included) and a button to open them, as in the job panel on the map.
+  const byName = n => controls.find(c => c.node.localName === n);
+  const notesCtl = byName('Job_Notes_Checked');
+  const notesBox = notesCtl && make('div', 'jobnotes');
+  if (notesBox) { const tick = notesCtl.wrap.querySelector('label.opt'); if (tick) tick.after(notesBox); else notesCtl.wrap.append(notesBox); }
+  let notesJob = 0, notesTimer = null;
+  const jobNow = () => {
+    const shown = c => (c && !c.wrap.hidden ? c.node.textContent.trim() : '');
+    const pick = shown(byName('Job_Number_Select')), raw = pick && pick.toLowerCase() !== 'other' ? pick : shown(byName('Job_Number'));
+    return /^[1-9]\d{4,8}$/.test(raw) ? Number(raw) : 0; // a typed number counts once it has 5 digits, so half-typed numbers are not looked up
+  };
+  const ask = ev => document.dispatchEvent(new CustomEvent('job-notes-' + ev, { detail: { job: notesJob }, bubbles: true })); // Rust listens on window
+  function renderNotes() {
+    if (!notesBox) return;
+    const n = notesJob ? (notesState.get(notesJob) || { state: 'loading', text: '' }) : null;
+    const say = (t, cls) => make('p', 'hint' + (cls ? ' ' + cls : ''), t);
+    const btn = (label, cls, onclick, off) => { const b = make('button', cls, label); b.type = 'button'; b.onclick = onclick; b.disabled = !!off; return b; };
+    const row = [];
+    if (!n) row.push(say('Choose the job above to look for its Job Notes.'));
+    else if (n.state === 'found') { row.push(btn('Open Job Notes', 'primary', () => ask('open'))); if (!/^job notes\.docx$/i.test(n.text)) row.push(say(n.text)); }
+    else if (n.state === 'opening') row.push(btn('Opening…', 'primary', null, true));
+    else if (n.state === 'loading') row.push(say('Looking for Job Notes…'));
+    else if (n.state === 'none') row.push(say(n.text));
+    else { row.push(say(n.text || 'Could not look for Job Notes', 'err'), btn('Try again', '', () => { notesState.set(notesJob, { state: 'loading', text: '' }); renderNotes(); ask('find'); })); }
+    notesBox.replaceChildren(...row);
+  }
+  function updateNotes() {
+    if (!notesBox) return;
+    const j = jobNow();
+    if (j === notesJob) return;
+    notesJob = j;
+    clearTimeout(notesTimer);
+    if (j) {
+      if (!notesState.has(j)) notesState.set(j, { state: 'loading', text: '' }); // a saved answer shows at once while the lookup checks it
+      notesTimer = setTimeout(() => { if (el.isConnected && notesJob === j) ask('find'); }, 300);
+      notesTimer.unref?.();
+    }
+    renderNotes();
+  }
+
   // paging
   let cur = 0;
   const nav = make('div', 'nav'), back = make('button', '', 'Back'), next = make('button', 'primary', 'Next'), prog = make('span', 'prog');
@@ -468,6 +510,7 @@ function buildView(xml, csvs, restart) {
     groups.forEach(g => { g.el.hidden = !relevantIn(g.node, memo); });
     controls.forEach(c => { c.wrap.hidden = !relevantIn(c.node, memo); if (c.rebuild && !c.wrap.hidden) c.rebuild(); });
     updateNav();
+    updateNotes();
   }
 
   function submit() {
@@ -492,9 +535,9 @@ function buildView(xml, csvs, restart) {
     document.dispatchEvent(new CustomEvent('xform-submit', {
       detail: { json: JSON.stringify({ form_id: formId, form_title: title, instance_id: instanceId, time_display: t.display, time_stamp: t.stamp, answers, xml: xmlOut }) },
     }));
-    el.replaceChildren(make('h2', '', 'Submitted'), Object.assign(make('p', 'hint', 'Creating the PDF…'), { id: 'form-done-note' }));
-    const again = make('button', 'primary', 'Fill in another'); again.type = 'button'; again.onclick = restart;
-    el.append(again);
+    // Rust makes the PDF and sends everything in the background (its progress shows in the status line at the top): a fresh form is ready now
+    restart();
+    globalThis.scrollTo?.(0, 0);
   }
   next.onclick = () => {
     const v = visible(), pos = v.indexOf(cur), bad = check(pages[cur]);
@@ -507,13 +550,14 @@ function buildView(xml, csvs, restart) {
   nav.append(back, prog, next);
   el.append(make('p', 'ftitle', title), ...pages, nav);
   refresh();
+  renderNotes(); // (shows the prompt until a job is chosen)
   if (warnings.size) {
     const d = make('details', 'qerr'); d.append(make('summary', '', 'Part of this form may not behave as designed'));
     warnings.forEach(w => d.append(make('p', 'hint', w)));
     el.insertBefore(d, pages[0]);
   }
   show(visible()[0] ?? 0);
-  return Object.defineProperty({ el, prefillJob }, 'dirty', { get: () => state.dirty });
+  return Object.defineProperty({ el, prefillJob, renderNotes }, 'dirty', { get: () => state.dirty });
 }
 
 /** An object URL for generated bytes (used to open the PDF that was just made). */

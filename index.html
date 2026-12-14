@@ -100,13 +100,10 @@ main{padding-bottom:calc(var(--bar) + 2.5rem + env(safe-area-inset-bottom))}
 .dbar{display:flex;align-items:center;gap:.75rem;padding:.5rem .75rem;border-bottom:1px solid var(--line)}
 .dbar strong{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink)}
 #docs-status{margin:.4rem .75rem}#docs-status:empty{display:none}
-#docs-list-pane{flex:1;overflow:auto}
-#docs-list,#docs-atts{list-style:none;margin:0;padding:0}
-#docs-list li button{width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);border-radius:0;background:none;padding:.9rem 1rem;min-height:3rem}
+#docs-atts{list-style:none;margin:0;padding:0}
 #docs-view{flex:1;min-height:0;display:flex;flex-direction:column}
 #docs-atts li{padding:.15rem .75rem}#docs-atts button{min-height:2.5rem}#docs-atts a{display:inline-block;padding:.5rem 0;color:var(--acc)}
 #docs-frame{flex:1;min-height:0;width:100%;border:0;background:#fff}
-.docs-entry{margin-top:2rem;padding-top:1.25rem;border-top:1px solid var(--line)}
 #scan{position:fixed;inset:0;z-index:30;background:#000;color:#fff;display:flex;flex-direction:column;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
 #scan video{flex:1;min-height:0;width:100%;object-fit:cover}
 #scan p{margin:0;padding:.75rem 1rem;text-align:center;color:#fff}
@@ -115,6 +112,8 @@ main{padding-bottom:calc(var(--bar) + 2.5rem + env(safe-area-inset-bottom))}
 .map-note{position:absolute;left:.5rem;bottom:.5rem;z-index:1000;margin:0;padding:.2rem .55rem;background:rgba(0,0,0,.65);color:#fff;font-size:.8rem;border-radius:.4rem}
 .warn.err{color:var(--err)}
 .pick{display:flex;gap:.5rem;align-items:center;margin:.5rem 0}
+.pick select{flex:1;min-width:0}
+.jobnotes{margin:.4rem 0 .2rem}.jobnotes button{min-height:2.75rem}.jobnotes .hint{margin:.3rem 0 0}
 .pick select,.q select,.q input[type=text],.q input[type=date],.q input[type=time],.q input[type=datetime-local],.q textarea{width:100%;font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:.6rem;min-height:2.75rem;padding:.5rem .75rem}
 .q textarea{min-height:5.5rem}
 .banner{display:flex;gap:.75rem;align-items:center;justify-content:space-between;background:var(--card);border:1px solid var(--acc);border-radius:.6rem;padding:.6rem .8rem;margin:.5rem 0}
@@ -226,6 +225,8 @@ details.qerr summary{cursor:pointer}
       <p id="sched-foot" class="sched-foot" hidden></p>
     </div>
     <div id="tab-photos">
+    <label class="pick" for="photo-job">Job <select id="photo-job"><option value="">No job (save in my own Photos folder)</option></select></label>
+    <p id="photo-job-note" class="hint" hidden></p>
     <label id="drop" for="file"><strong>Choose photos or videos</strong><span>or drop them here</span></label>
     <input id="file" class="sr" type="file" accept="image/*,video/*" multiple>
     <div class="row">
@@ -252,11 +253,6 @@ details.qerr summary{cursor:pointer}
       <div id="form-banner" class="banner" hidden><span>A newer version of this form or its lists is available.</span> <button id="form-update">Update now</button></div>
       <div id="form-root"><p class="hint">Loading…</p></div>
       <button id="form-sync" class="link">Check for updates</button>
-      <div class="docs-entry">
-        <h2>Documents</h2>
-        <p class="hint">Word documents and emails stored in Dropbox.</p>
-        <button id="docs-open">Browse documents</button>
-      </div>
     </div>
 
     <div id="tab-maps" hidden>
@@ -326,7 +322,6 @@ details.qerr summary{cursor:pointer}
 <div id="docs" hidden role="dialog" aria-label="Documents">
   <div class="dbar"><button id="docs-back">Back</button><strong id="docs-title">Documents</strong><button id="docs-close">Close</button></div>
   <p id="docs-status" class="warn" aria-live="polite"></p>
-  <div id="docs-list-pane"><ul id="docs-list"></ul></div>
   <div id="docs-view" hidden>
     <ul id="docs-atts"></ul>
     <iframe id="docs-frame" title="Document" sandbox="allow-popups allow-popups-to-escape-sandbox"></iframe>

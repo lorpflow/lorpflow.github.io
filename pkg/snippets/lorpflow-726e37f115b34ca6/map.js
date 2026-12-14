@@ -346,6 +346,7 @@ export function open_job(d) {
 
 /** Called by Rust with how the lookup went (see map_job_notes in lib.rs). Ignored if the panel has since been closed. */
 export function map_job_notes(job, state, text) {
+  document.dispatchEvent(new CustomEvent('job-notes-state', { detail: { job, state, text } })); // the form's "Job Notes Checked" question listens too
   if (!jobNotes.has(job)) return;
   jobNotes.set(job, { state, text });
   renderJob();

@@ -1,6 +1,6 @@
 // "Navigate" button: hands a destination to the phone's own navigation app. Never a web page.
-//   Android: Google Maps turn-by-turn (google.navigation:), sent as an intent so that Chrome never shows an error page if it cannot open it;
-//            if Google Maps does not take it, any maps app via a geo: intent.
+//   Android: Google Maps turn-by-turn (google.navigation:), sent as a Chrome intent: link so that Chrome never shows an error page if it cannot open it;
+//            if Google Maps does not take it, any maps app via a geo: intent (Android asks which one).
 //   iPhone / iPad: Google Maps if it is installed (comgooglemaps://); if nothing opens, Apple Maps (maps://).
 // A phone cannot be asked whether an app is installed, so "nothing opened" is detected by the page still being on screen a moment later.
 
@@ -17,10 +17,11 @@ export function _targets(lat, lon, label, platform) {
   if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return null;
   const p = `${c(lat)},${c(lon)}`, name = encodeURIComponent(String(label || '').replace(/[()]/g, ' ').trim());
   if (platform === 'android') {
-    const intent = data => `intent:#Intent;action=android.intent.action.VIEW;data=${encodeURIComponent(data)};end`;
+    // Chrome's intent: format is  intent:<the rest of the link after "scheme:">#Intent;scheme=<scheme>;package=<app>;end
+    // (there is no "data=" key: a link written that way is not understood and Chrome silently does nothing)
     return {
-      primary: `intent:#Intent;action=android.intent.action.VIEW;data=${encodeURIComponent('google.navigation:q=' + p + '&mode=d')};package=com.google.android.apps.maps;end`,
-      fallback: intent(`geo:${p}?q=${p}${name ? `(${name})` : ''}`),
+      primary: `intent:q=${p}&mode=d#Intent;scheme=google.navigation;package=com.google.android.apps.maps;end`,
+      fallback: `intent:${p}?q=${p}${name ? `(${name})` : ''}#Intent;scheme=geo;end`,
     };
   }
   if (platform === 'ios') return { primary: `comgooglemaps://?daddr=${p}&directionsmode=driving`, fallback: `maps://?daddr=${p}&dirflg=d` };
