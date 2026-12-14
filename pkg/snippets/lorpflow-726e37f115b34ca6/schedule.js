@@ -1,8 +1,8 @@
 // Schedule tab. The schedule is a generated HTML file ("schedule.html") in the LORPflow folder in Dropbox: one table per week, with the
 // job numbers as buttons. We do NOT run that file (its script, its tabs): we read its tables, clean them (see `clean`), and show them with the
 // app's own week tabs. What we copy from the file's own behaviour: the current week comes first (a weekend counts as the coming week), then later
-// weeks, undated ones, then past ones; in "Day view" (the default on a phone) the sheet is scaled so one day fits the screen and today's day is
-// scrolled to the left edge (Monday in any other week); "Whole week" scales the whole table to the screen.
+// weeks, undated ones, then past ones. All the weeks are tabs along the top. The zoom is fixed: the sheet is scaled so that it fits the screen
+// from top to bottom (the width does not matter: it scrolls sideways), with today's day scrolled to the left edge (Monday in any other week).
 // Tapping a job number fires 'job-open' on window; map.js answers by opening the info panel for that job.
 //
 // Dev/testing: add ?asof=2026-12-16 to the page address to pretend today is that date.
@@ -13,8 +13,7 @@ const PAD = 12; // the sheet's padding in px (same as the file's own style)
 let weeks = [];                 // [{ label, sub, monday, sheet: Element }] in the file's order
 let order = [];                 // indexes into weeks, in display order
 let current = 0;                // index into weeks
-let dayView = null;             // null until first layout (then a boolean)
-let footerText = '', loaded = '', sortedOn = '', thisMonday = '', today = 0, laidOut = 0, asOf = null;
+let footerText = '', loaded = '', sortedOn = '', thisMonday = '', today = 0, laidOut = '', asOf = null;
 
 // ---------- which file, and what is in it ----------
 
@@ -119,24 +118,24 @@ function show(i) {
   size();
 }
 
-/** Scales the shown week. Day view: one day fills the width and today's day (Monday in other weeks) is at the left edge. */
+/** Scales the shown week so that all of it, top to bottom, is on screen. Today's day (Monday in other weeks) is scrolled to the left edge if the sheet is wider than the screen. */
+export const _MAX_ZOOM = 2, _MIN_ZOOM = 0.2;
 function size() {
   const view = $('sched-view'), sheet = view.firstElementChild;
   if (!sheet) return;
-  const table = sheet.querySelector('table');
-  sheet.style.zoom = 1; sheet.style.paddingRight = ''; view.scrollLeft = 0;
-  $('sched-zoom').textContent = dayView ? 'Whole week' : 'Day view';
-  const room = view.clientWidth;
-  laidOut = innerWidth;
-  if (!room) { laidOut = 0; return; } // still hidden: laid out when the tab is shown
-  const days = table ? (table.dataset.days || '').split(',').map(d => d.split(':').map(Number)).filter(d => d.length === 2 && d.every(Number.isFinite)) : [];
-  if (!dayView || days.length < 5) { sheet.style.zoom = Math.min(1, Math.max(0.5, room / sheet.offsetWidth)); return; }
-  const scale = Math.min(1, (room - 4) / Math.max(...days.map(d => d[1] + 4)));
-  const day = weeks[current].monday === thisMonday ? today : 0;
-  // spare room on the right so that even Friday can reach the left edge
-  sheet.style.paddingRight = Math.max(PAD, Math.ceil(room / scale + days[4][0] - table.offsetWidth)) + 'px';
+  sheet.style.zoom = 1; view.scrollLeft = 0; view.scrollTop = 0;
+  const cs = getComputedStyle(view), pad = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+  const room = view.clientHeight - pad - 2, height = sheet.offsetHeight;
+  laidOut = innerWidth + 'x' + innerHeight;
+  if (room <= 0 || !height) { laidOut = ''; return; } // still hidden: laid out when the tab is shown
+  const scale = Math.min(_MAX_ZOOM, Math.max(_MIN_ZOOM, room / height));
   sheet.style.zoom = scale;
-  view.scrollLeft = (PAD + days[Math.min(day, 4)][0]) * scale;
+  const table = sheet.querySelector('table');
+  const days = table ? (table.dataset.days || '').split(',').map(d => d.split(':').map(Number)).filter(d => d.length === 2 && d.every(Number.isFinite)) : [];
+  if (days.length >= 5) {
+    const day = weeks[current].monday === thisMonday ? today : 0;
+    view.scrollLeft = (PAD + days[Math.min(day, 4)][0]) * scale;
+  }
 }
 
 function draw() {
@@ -155,7 +154,6 @@ function draw() {
 let wired = false;
 function wire() {
   if (wired) return; wired = true;
-  $('sched-zoom').onclick = () => { dayView = !dayView; size(); };
   $('sched-view').addEventListener('click', e => {
     const b = e.target.closest?.('.job');
     if (!b) return;
@@ -165,7 +163,7 @@ function wire() {
     b.classList.add('picked');
     window.dispatchEvent(new CustomEvent('job-open', { detail: { job, raw: b.dataset.raw || '', date: b.dataset.date || '', location: b.dataset.location || '', task: b.dataset.task || '', struck: b.dataset.struck === 'true', source: 'schedule' } }));
   });
-  addEventListener('resize', () => { if (innerWidth !== laidOut) size(); });
+  addEventListener('resize', () => { if (innerWidth + 'x' + innerHeight !== laidOut) size(); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden && weeks.length) { const before = sortedOn; resort(false); if (sortedOn !== before) { drawTabs(); } } });
 }
 
@@ -179,7 +177,6 @@ export function set_schedule(all) {
   if (new URLSearchParams(location.search).get('asof')) asOf = new URLSearchParams(location.search).get('asof');
   if (!text) { weeks = []; footerText = ''; draw(); return; }
   try { const p = _parse(text); weeks = p.weeks; footerText = p.footer; } catch (e) { weeks = []; footerText = ''; }
-  if (dayView === null) dayView = innerHeight > innerWidth || innerWidth < 900;
   $('sched-empty').textContent = 'No schedule yet. Put “schedule.html” in the LORPflow folder in Dropbox.';
   draw();
   if (!weeks.length) { $('sched-empty').textContent = 'The work schedule file could not be read.'; $('sched-empty').hidden = false; }

@@ -20,3 +20,11 @@ export function register_sw() { if ('serviceWorker' in navigator) navigator.serv
 
 // lets CSS hide help text that only makes sense in a browser tab
 document.documentElement.classList.toggle('standalone', is_standalone());
+
+// No pinch zoom anywhere in the app except the map (which does its own pinch with touch events). The viewport tag and `touch-action` in index.html do this
+// on Android; iPhones also send "gesture" events for a pinch, which are cancelled here.
+if (typeof document !== 'undefined') {
+  for (const type of ['gesturestart', 'gesturechange', 'gestureend']) {
+    document.addEventListener(type, e => { if (!e.target?.closest?.('#tab-maps')) e.preventDefault(); }, { passive: false });
+  }
+}
