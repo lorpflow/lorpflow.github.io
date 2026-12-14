@@ -1,0 +1,567 @@
+// XForm (ODK / KoboToolbox) viewer.
+// Renders an XForm definition, evaluates relevant / required / constraint / calculate with the browser's XPath
+// engine, and produces an OpenRosa instance XML. Rust syncs the files from Dropbox and calls set_forms().
+// Supported: input (text, int, decimal, date, time, dateTime, geopoint, multiline), select, select1, trigger,
+// groups (one page per top-level group), inline / itemset choices, CSV lookups (jr://file-csv/...), choice filters
+// that compare against other answers. Not supported (a notice is shown): repeats, images/audio, range, rank,
+// pulldata(), today()/now() in expressions and other non-XPath-1.0 functions.
+
+import { geo_current } from './geo.js';
+import { buildJobsCsv } from './jobs_today.js';
+const NS_JR = 'http://openrosa.org/javarosa';
+const CONTROLS = new Set(['input', 'select', 'select1', 'trigger', 'upload', 'range', 'rank']);
+const $ = id => document.getElementById(id);
+const kids = (el, name) => (el ? [...el.children].filter(c => c.localName === name) : []);
+const kid = (el, name) => kids(el, name)[0];
+const make = (tag, cls, text) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+};
+const emptyDoc = () => new DOMParser().parseFromString('<root/>', 'text/xml');
+const uuid = () => (crypto.randomUUID ? crypto.randomUUID()
+  : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 3) | 8).toString(16); }));
+
+// The instance lives in the XForms namespace; XPath name tests need it removed.
+function stripNs(el) {
+  const s = new XMLSerializer().serializeToString(el).replace(/\sxmlns="[^"]*"/g, '');
+  return new DOMParser().parseFromString(s, 'text/xml');
+}
+
+function parseCsv(text) {
+  const rows = []; let row = [], f = '', q = false;
+  text = text.replace(/^\uFEFF/, '');
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) { if (c === '"') { if (text[i + 1] === '"') { f += '"'; i++; } else q = false; } else f += c; }
+    else if (c === '"') q = true;
+    else if (c === ',') { row.push(f); f = ''; }
+    else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; row.push(f); rows.push(row); row = []; f = ''; }
+    else f += c;
+  }
+  if (f !== '' || row.length) { row.push(f); rows.push(row); }
+  return rows.filter(r => r.some(x => x.trim() !== ''));
+}
+
+// CSV -> <root><item><column>value</column>...</item></root>, as Collect/Enketo expose it.
+function csvDoc(text) {
+  const [head = [], ...rows] = parseCsv(text);
+  const names = head.map(h => h.trim().replace(/[^\w.-]/g, '_').replace(/^([\d.-])/, '_$1'));
+  const d = emptyDoc();
+  rows.forEach(r => {
+    const item = d.createElement('item');
+    names.forEach((n, i) => { if (n) { const e = d.createElement(n); e.textContent = (r[i] ?? '').trim(); item.appendChild(e); } });
+    d.documentElement.appendChild(item);
+  });
+  return d;
+}
+
+// selected(a, b) is not XPath 1.0: rewrite to a contains() test on space-delimited values.
+function rewrite(expr) {
+  let out = '', i = 0;
+  const re = /selected\s*\(/g;
+  while (i < expr.length) {
+    re.lastIndex = i;
+    const hit = re.exec(expr);
+    if (!hit) { out += expr.slice(i); break; }
+    if (hit.index > 0 && /[\w-]/.test(expr[hit.index - 1])) { out += expr.slice(i, re.lastIndex); i = re.lastIndex; continue; } // e.g. count-selected(
+    out += expr.slice(i, hit.index);
+    let j = re.lastIndex, depth = 1, quote = null, comma = -1;
+    for (; j < expr.length && depth; j++) {
+      const c = expr[j];
+      if (quote) { if (c === quote) quote = null; }
+      else if (c === "'" || c === '"') quote = c;
+      else if (c === '(') depth++;
+      else if (c === ')') depth--;
+      else if (c === ',' && depth === 1 && comma < 0) comma = j;
+    }
+    if (comma < 0 || depth) return expr; // malformed: leave alone, evaluation will report it
+    const a = rewrite(expr.slice(re.lastIndex, comma)), b = rewrite(expr.slice(comma + 1, j - 1));
+    out += `contains(concat(' ', normalize-space(${a}), ' '), concat(' ', normalize-space(${b}), ' '))`;
+    i = j;
+  }
+  return out;
+}
+
+/** Time as the office sees it: New Zealand local time, e.g. "2026-12-10 08:15 NZDT" and "20261210-0815". */
+export function nzTime(d) {
+  const f = new Intl.DateTimeFormat('en-NZ', { timeZone: 'Pacific/Auckland', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'short' });
+  const p = Object.fromEntries(f.formatToParts(d).map(x => [x.type, x.value]));
+  return { stamp: `${p.year}${p.month}${p.day}-${p.hour}${p.minute}`, display: `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute} ${p.timeZoneName}` };
+}
+
+/** Milliseconds since 1970 -> "20261210_081530_042" (New Zealand time, yyyyMMdd_HHmmss_SSS): the name given to every uploaded photo and video. */
+export function nz_stamp(ms) {
+  const f = new Intl.DateTimeFormat('en-NZ', { timeZone: 'Pacific/Auckland', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
+  const p = Object.fromEntries(f.formatToParts(new Date(ms)).map(x => [x.type, x.value]));
+  return `${p.year}${p.month}${p.day}_${p.hour}${p.minute}${p.second}_${String((Math.floor(ms) % 1000 + 1000) % 1000).padStart(3, '0')}`;
+}
+
+// ---------- module state (what Rust talks to) ----------
+
+let raw = {};          // file name -> text, exactly as synced from Dropbox
+let files = {};        // raw, plus a jobs_today.csv built from currentJobs.json when that file is there
+let sel = null;        // selected form file
+let view = null;       // the form currently on screen: { el, name, dirty }
+let wired = false;
+const notesState = new Map(); // job number -> { state: loading | found | opening | none | error, text }: how the Job Notes lookup went (Rust answers through map.js)
+
+const signature = (f, name) => (f[name] || '') + '\u0001' +
+  Object.keys(f).filter(n => /\.csv$/i.test(n)).sort().map(n => n + '\u0002' + f[n]).join('\u0001');
+const titleOf = xml => /<h:title>([^<]*)<\/h:title>/.exec(xml || '')?.[1] || '';
+
+/** currentJobs.json + the job points give the form's job list (see jobs_today.js); without currentJobs.json the Dropbox CSV is used as before. */
+function withJobs(f) {
+  const csv = buildJobsCsv(f);
+  if (csv == null) return f;
+  const out = {};
+  Object.keys(f).filter(n => n.toLowerCase() !== 'jobs_today.csv').forEach(n => { out[n] = f[n]; });
+  out['jobs_today.csv'] = csv;
+  return out;
+}
+
+function wire() {
+  if (wired) return; wired = true;
+  // the list depends on today's date: look again when the app comes back to the screen and every 10 minutes while it is open
+  const recheck = () => { if (!document.hidden && Object.keys(raw).length) set_forms(raw); };
+  document.addEventListener('visibilitychange', recheck);
+  const timer = setInterval(recheck, 10 * 60 * 1000);
+  timer.unref?.(); // (Node only, so the test scripts can exit; a browser timer is just a number)
+  $('form-pick').addEventListener('change', e => { sel = e.target.value; localStorage.setItem('xform_sel', sel); start(); });
+  $('form-update').addEventListener('click', start);
+}
+
+export function set_forms(next) {
+  wire();
+  const prev = files;
+  raw = Object.assign({}, next);
+  files = withJobs(raw);
+  const xmls = Object.keys(files).filter(n => /\.xml$/i.test(n)).sort();
+  const pick = $('form-pick');
+  pick.replaceChildren(...xmls.map(n => { const o = make('option', '', titleOf(files[n]) || n); o.value = n; return o; }));
+  $('form-pick-wrap').hidden = xmls.length < 2;
+  if (!xmls.length) {
+    view = null; sel = null;
+    $('form-root').textContent = 'No form yet. Put the form XML (and any CSV files it uses) in the forms folder in Dropbox.';
+    return;
+  }
+  const saved = localStorage.getItem('xform_sel');
+  sel = xmls.includes(sel) ? sel : xmls.includes(saved) ? saved : xmls[0];
+  pick.value = sel;
+  const changed = signature(prev, sel) !== signature(files, sel);
+  if (!view || view.name !== sel) start();
+  else if (changed) { if (view.dirty) $('form-banner').hidden = false; else start(); } // never wipe answers silently
+}
+
+/** H&S button in the job panel: fill this job into the form. 'listed' (it is one of the form's jobs, so just selected), 'other' (not in the list: Other + its number), or null (no form). */
+export function form_job(job) {
+  if (!sel) return null; // no form synced yet: the Forms tab already says so
+  if (!view || !view.el.querySelector('.page')) start(); // no form on screen yet, or the last one was already submitted
+  return view ? view.prefillJob(String(job)) : null;
+}
+if (typeof document !== 'undefined') {
+  document.addEventListener('job-hs', e => { // fired by the job panel (map.js)
+    if (e.detail?.job) form_job(e.detail.job);
+    document.getElementById('nav-form')?.click();
+  });
+}
+
+// Rust tells (through map.js) how a Job Notes lookup went; the form's "Job Notes Checked" question shows it.
+if (typeof document !== 'undefined') {
+  document.addEventListener('job-notes-state', e => {
+    const d = e.detail || {};
+    if (!d.job) return;
+    notesState.set(Number(d.job), { state: d.state, text: d.text || '' });
+    view?.renderNotes?.();
+  });
+}
+
+function start() {
+  $('form-banner').hidden = true;
+  const root = $('form-root');
+  root.replaceChildren();
+  const csvs = {};
+  Object.keys(files).filter(n => /\.csv$/i.test(n)).forEach(n => { csvs[n.toLowerCase()] = files[n]; });
+  try { view = buildView(files[sel], csvs, start); view.name = sel; root.append(view.el); }
+  catch (e) { view = null; root.textContent = 'This form could not be shown: ' + e.message; }
+}
+
+// ---------- the form ----------
+
+function buildView(xml, csvs, restart) {
+  const dom = new DOMParser().parseFromString(xml, 'text/xml');
+  if (dom.getElementsByTagName('parsererror').length) throw new Error('the XML could not be read');
+  const head = kid(dom.documentElement, 'head'), body = kid(dom.documentElement, 'body'), model = kid(head, 'model');
+  if (!model || !body) throw new Error('this is not an XForm');
+  const title = kid(head, 'title')?.textContent || 'Form';
+  const warnings = new Set(), warn = m => warnings.add(m);
+  const X = XPathResult;
+
+  // labels
+  const itext = {};
+  const trs = kids(kid(model, 'itext'), 'translation');
+  const tr = trs.find(t => t.getAttribute('default')) || trs[0];
+  kids(tr, 'text').forEach(t => {
+    const v = kids(t, 'value').find(v => !v.getAttribute('form'));
+    if (v) itext[t.getAttribute('id')] = v.textContent;
+  });
+  const textOf = (el, tag) => {
+    const l = kid(el, tag);
+    if (!l) return '';
+    const ref = l.getAttribute('ref');
+    if (!ref) return l.textContent.trim();
+    const m = /^jr:itext\(\s*'([^']*)'\s*\)$/.exec(ref.trim());
+    return m ? (itext[m[1]] ?? m[1]) : ref;
+  };
+
+  // data
+  const insts = kids(model, 'instance');
+  if (!insts.length || !insts[0].firstElementChild) throw new Error('the form has no data section');
+  const doc = stripNs(insts[0].firstElementChild);
+  const formId = doc.documentElement.localName;
+  const secondary = {};
+  insts.slice(1).forEach(i => {
+    const id = i.getAttribute('id'), src = i.getAttribute('src') || '';
+    if (/^jr:\/\/file-csv\//.test(src)) {
+      const name = decodeURIComponent(src.split('/').pop()).toLowerCase();
+      if (csvs[name] == null) warn('Missing file in the Dropbox forms folder: ' + name);
+      secondary[id] = csvDoc(csvs[name] || '');
+    } else if (src) { warn('Unsupported external data: ' + src); secondary[id] = emptyDoc(); }
+    else secondary[id] = i.firstElementChild ? stripNs(i.firstElementChild) : emptyDoc();
+  });
+
+  const run = (expr, ctx, type, d = doc) => {
+    try { return d.evaluate(rewrite(expr), ctx, null, type, null); }
+    catch (e) { warn('Unsupported expression: ' + expr.trim()); return null; }
+  };
+  const bool = (expr, ctx, dflt) => { const r = run(expr, ctx, X.BOOLEAN_TYPE); return r ? r.booleanValue : dflt; };
+  const str = (expr, ctx, d = doc) => { const r = run(expr, ctx, X.STRING_TYPE, d); return r ? r.stringValue : ''; };
+  const nodeAt = path => { try { return doc.evaluate(path.trim(), doc, null, X.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue; } catch (e) { return null; } };
+
+  const bindOf = new Map();
+  kids(model, 'bind').forEach(b => {
+    const node = nodeAt(b.getAttribute('nodeset') || '');
+    if (!node) return;
+    bindOf.set(node, {
+      type: b.getAttribute('type') || 'string', required: b.getAttribute('required'), relevant: b.getAttribute('relevant'),
+      constraint: b.getAttribute('constraint'), msg: b.getAttributeNS(NS_JR, 'constraintMsg'), calculate: b.getAttribute('calculate'),
+      preload: b.getAttributeNS(NS_JR, 'preload'), pp: b.getAttributeNS(NS_JR, 'preloadParams'),
+    });
+  });
+
+  const now = new Date(), pad = n => String(n).padStart(2, '0');
+  const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  let deviceId = localStorage.getItem('xform_device');
+  if (!deviceId) { deviceId = 'collect:' + uuid().slice(0, 16); localStorage.setItem('xform_device', deviceId); }
+  bindOf.forEach((b, n) => {
+    if (b.preload === 'timestamp') n.textContent = now.toISOString();
+    else if (b.preload === 'date') n.textContent = today;
+    else if (b.preload === 'property' && b.pp === 'deviceid') n.textContent = deviceId;
+    else if (b.preload === 'uid') n.textContent = 'uuid:' + uuid();
+  });
+
+  // relevance (a node is relevant only if all its ancestors are)
+  const relevantIn = (n, memo) => {
+    if (memo.has(n)) return memo.get(n);
+    const p = n.parentNode;
+    const b = bindOf.get(n);
+    const r = (p && p.nodeType === 1 ? relevantIn(p, memo) : true) && (!b?.relevant || bool(b.relevant, n, true));
+    memo.set(n, r);
+    return r;
+  };
+
+  // choices
+  const lit = s => (s.includes("'") ? `"${s}"` : `'${s}'`);
+  function itemsOf(c) {
+    const out = kids(c, 'item').map(i => ({ value: kid(i, 'value')?.textContent ?? '', label: textOf(i, 'label') }));
+    const set = kid(c, 'itemset');
+    if (!set) return out;
+    const m = /^\s*instance\(\s*'([^']+)'\s*\)([\s\S]*)$/.exec(set.getAttribute('nodeset') || '');
+    const d = m && secondary[m[1]];
+    if (!d) { warn('Unsupported choice list'); return out; }
+    // answers referenced inside a choice filter are replaced by their current values
+    const path = m[2].replace(new RegExp('/' + formId + '(?:/[\\w.-]+)+', 'g'), p => lit(str(p, doc)));
+    const snap = run(path, d, X.ORDERED_NODE_SNAPSHOT_TYPE, d);
+    if (!snap) return out;
+    const valRef = kid(set, 'value')?.getAttribute('ref') || 'name';
+    const lab = kid(set, 'label'), lref = (lab?.getAttribute('ref') || '').trim();
+    const im = /^jr:itext\(([\s\S]+)\)$/.exec(lref);
+    for (let k = 0; k < snap.snapshotLength; k++) {
+      const it = snap.snapshotItem(k);
+      let label;
+      if (im) { const a = im[1].trim(); const id = /^'.*'$/.test(a) ? a.slice(1, -1) : str(a, it, d); label = itext[id] ?? id; }
+      else label = lref ? str(lref, it, d) : (lab?.textContent || '');
+      out.push({ value: str(valRef, it, d), label });
+    }
+    return out;
+  }
+
+  // controls
+  const state = { dirty: false };
+  const controls = [], groups = [];
+  let uid = 0;
+  const typeErr = (t, v) => (t === 'int' && !/^-?\d+$/.test(v) ? 'Enter a whole number'
+    : t === 'decimal' && !/^-?(\d+\.?\d*|\.\d+)$/.test(v) ? 'Enter a number' : '');
+
+  function buildControl(c) {
+    const kind = c.localName, node = nodeAt(c.getAttribute('ref') || '');
+    if (!node) { warn('A question points at missing data: ' + (c.getAttribute('ref') || '?')); return make('span'); }
+    const b = bindOf.get(node) || {}, id = 'q' + (++uid);
+    const req = b.required && /^\s*true\(\)\s*$/.test(b.required);
+    const wrap = make('div', 'q');
+    const lab = make(kind === 'input' ? 'label' : 'div', 'ql', textOf(c, 'label') + (req ? ' *' : ''));
+    if (kind === 'input') lab.htmlFor = id;
+    wrap.append(lab);
+    const hint = textOf(c, 'hint');
+    if (hint) wrap.append(make('p', 'hint', hint));
+    const err = make('p', 'qerr'); err.setAttribute('role', 'alert');
+    const ctl = { kind, node, bind: b, wrap, err, rebuild: null };
+    const set = v => { node.textContent = v; state.dirty = true; refresh(); };
+
+    if (kind === 'input') {
+      const t = b.type || 'string';
+      if (t === 'geopoint') {
+        const out = make('p', 'hint', node.textContent ? 'Recorded: ' + node.textContent : 'Not recorded yet');
+        const btn = make('button', '', 'Record my location'); btn.type = 'button'; btn.id = id;
+        btn.onclick = () => {
+          btn.disabled = true; out.textContent = 'Locating…';
+          geo_current(20000, 10000).then(([lat, lon, alt, acc]) => { // the live position if it is under 10 s old
+            const v = [lat, lon, Number.isFinite(alt) ? alt : 0, acc].join(' ');
+            set(v); out.textContent = 'Recorded: ' + v; btn.disabled = false;
+          }, e => { out.textContent = 'Could not get location: ' + e; btn.disabled = false; });
+        };
+        wrap.append(btn, out);
+      } else if (!['string', 'int', 'decimal', 'date', 'time', 'dateTime'].includes(t)) {
+        warn('Unsupported answer type: ' + t); wrap.append(make('p', 'hint', 'This question type is not supported here.'));
+      } else {
+        const multi = t === 'string' && /multiline/.test(c.getAttribute('appearance') || '');
+        const inp = document.createElement(multi ? 'textarea' : 'input'); inp.id = id;
+        if (!multi) inp.type = { date: 'date', time: 'time', dateTime: 'datetime-local' }[t] || 'text';
+        if (t === 'int') inp.inputMode = 'numeric';
+        if (t === 'decimal') inp.inputMode = 'decimal';
+        inp.value = node.textContent;
+        inp.addEventListener('input', () => set(t === 'dateTime' && inp.value ? new Date(inp.value).toISOString() : inp.value));
+        wrap.append(inp);
+      }
+    } else if (kind === 'select' || kind === 'select1') {
+      const multi = kind === 'select', holder = make('div', 'opts'); wrap.append(holder);
+      let key = '';
+      const draw = () => {
+        const items = itemsOf(c); key = JSON.stringify(items);
+        const cur = node.textContent.trim().split(/\s+/).filter(Boolean);
+        const keep = cur.filter(v => items.some(i => i.value === v));
+        if (keep.length !== cur.length) node.textContent = keep.join(' ');
+        holder.replaceChildren();
+        if (!items.length) { holder.append(make('p', 'hint', 'No options available.')); return; }
+        if (!multi && items.length > 6) {
+          const s = make('select'); s.id = id; s.append(new Option('Choose…', ''));
+          items.forEach(i => s.append(new Option(i.label, i.value)));
+          s.value = node.textContent; s.onchange = () => set(s.value); holder.append(s);
+        } else items.forEach(i => {
+          const l = make('label', 'opt'), inp = document.createElement('input');
+          inp.type = multi ? 'checkbox' : 'radio'; inp.name = id; inp.value = i.value; inp.checked = keep.includes(i.value);
+          inp.onchange = () => set(multi ? [...holder.querySelectorAll('input:checked')].map(x => x.value).join(' ') : i.value);
+          l.append(inp, ' ' + i.label); holder.append(l);
+        });
+      };
+      draw();
+      if (/\[/.test(kid(c, 'itemset')?.getAttribute('nodeset') || '')) ctl.rebuild = () => { if (JSON.stringify(itemsOf(c)) !== key) draw(); };
+    } else if (kind === 'trigger') {
+      const l = make('label', 'opt'), inp = document.createElement('input');
+      inp.type = 'checkbox'; inp.id = id; inp.checked = node.textContent === 'OK';
+      inp.onchange = () => set(inp.checked ? 'OK' : '');
+      l.append(inp, ' OK'); wrap.append(l);
+    } else {
+      warn('Unsupported question type: ' + kind); wrap.append(make('p', 'hint', 'This question type is not supported here.'));
+    }
+    wrap.append(err);
+    controls.push(ctl);
+    return wrap;
+  }
+
+  function buildGroup(g, top) {
+    const sec = make(top ? 'section' : 'fieldset', top ? 'page' : 'grp');
+    const l = textOf(g, 'label');
+    if (l) sec.append(make(top ? 'h2' : 'legend', '', l));
+    const node = g.getAttribute('ref') ? nodeAt(g.getAttribute('ref')) : null;
+    if (node) groups.push({ node, el: sec });
+    [...g.children].forEach(ch => {
+      if (ch.localName === 'group') sec.append(buildGroup(ch, false));
+      else if (CONTROLS.has(ch.localName)) sec.append(buildControl(ch));
+      else if (ch.localName === 'repeat') { warn('Repeating sections are not supported'); }
+    });
+    return sec;
+  }
+
+  const pages = [];
+  let loose = null;
+  [...body.children].forEach(ch => {
+    if (ch.localName === 'group') { loose = null; pages.push(buildGroup(ch, true)); }
+    else if (CONTROLS.has(ch.localName)) { if (!loose) { loose = make('section', 'page'); pages.push(loose); } loose.append(buildControl(ch)); }
+  });
+  if (!pages.length) throw new Error('the form has no questions');
+
+  // validation
+  function problem(ctl) {
+    if (!relevantIn(ctl.node, new Map())) return '';
+    const v = ctl.node.textContent.trim(), b = ctl.bind;
+    if (v === '') return b.required && bool(b.required, ctl.node, false) ? 'This question is required' : '';
+    const te = typeErr(b.type, v);
+    if (te) return te;
+    if (b.constraint && !bool(b.constraint, ctl.node, true)) return b.msg || 'This answer is not allowed';
+    return '';
+  }
+  function check(scope) {
+    let first = null;
+    controls.filter(c => scope.contains(c.wrap)).forEach(c => {
+      const m = problem(c);
+      c.err.textContent = m; c.wrap.classList.toggle('bad', !!m);
+      if (m && !first) first = c;
+    });
+    return first;
+  }
+
+  // The job panel's H&S button: select this job in the job question, or "other" plus its number when the job is not in the list.
+  // Only the job answers change; anything else already typed stays. Returns 'listed', 'other', or null if this form has no such question.
+  function prefillJob(job) {
+    const by = n => controls.find(c => c.node.localName === n);
+    const sel = by('Job_Number_Select'), num = by('Job_Number'), none = by('NoJob');
+    if (!sel) return null;
+    none?.wrap.querySelectorAll('input:checked').forEach(i => { i.checked = false; i.onchange?.(); }); // "No job number" would hide the job question
+    const pick = v => {
+      const dd = sel.wrap.querySelector('select');
+      if (dd) { if (![...dd.options].some(o => o.value === v)) return false; dd.value = v; dd.onchange(); return true; }
+      const r = [...sel.wrap.querySelectorAll('input[type=radio]')].find(i => i.value === v);
+      if (!r) return false;
+      r.checked = true; r.onchange(); return true;
+    };
+    let result = 'listed';
+    if (!pick(job)) {
+      if (!pick('other')) return null;
+      const inp = num?.wrap.querySelector('input');
+      if (inp) { inp.value = job; inp.dispatchEvent(new CustomEvent('input')); }
+      result = 'other';
+    }
+    const pg = pages.findIndex(p => p.contains(sel.wrap));
+    if (pg >= 0 && !pages[pg].hidden) show(pg);
+    return result;
+  }
+
+  // "Job Notes Checked": under the tick box, whether the chosen job has Job Notes (looked up from the job number in the first question,
+  // "Other" included) and a button to open them, as in the job panel on the map.
+  const byName = n => controls.find(c => c.node.localName === n);
+  const notesCtl = byName('Job_Notes_Checked');
+  const notesBox = notesCtl && make('div', 'jobnotes');
+  if (notesBox) { const tick = notesCtl.wrap.querySelector('label.opt'); if (tick) tick.after(notesBox); else notesCtl.wrap.append(notesBox); }
+  let notesJob = 0, notesTimer = null;
+  const jobNow = () => {
+    const shown = c => (c && !c.wrap.hidden ? c.node.textContent.trim() : '');
+    const pick = shown(byName('Job_Number_Select')), raw = pick && pick.toLowerCase() !== 'other' ? pick : shown(byName('Job_Number'));
+    return /^[1-9]\d{4,8}$/.test(raw) ? Number(raw) : 0; // a typed number counts once it has 5 digits, so half-typed numbers are not looked up
+  };
+  const ask = ev => document.dispatchEvent(new CustomEvent('job-notes-' + ev, { detail: { job: notesJob }, bubbles: true })); // Rust listens on window
+  function renderNotes() {
+    if (!notesBox) return;
+    const n = notesJob ? (notesState.get(notesJob) || { state: 'loading', text: '' }) : null;
+    const say = (t, cls) => make('p', 'hint' + (cls ? ' ' + cls : ''), t);
+    const btn = (label, cls, onclick, off) => { const b = make('button', cls, label); b.type = 'button'; b.onclick = onclick; b.disabled = !!off; return b; };
+    const row = [];
+    if (!n) row.push(say('Choose the job above to look for its Job Notes.'));
+    else if (n.state === 'found') { row.push(btn('Open Job Notes', 'primary', () => ask('open'))); if (!/^job notes\.docx$/i.test(n.text)) row.push(say(n.text)); }
+    else if (n.state === 'opening') row.push(btn('Opening…', 'primary', null, true));
+    else if (n.state === 'loading') row.push(say('Looking for Job Notes…'));
+    else if (n.state === 'none') row.push(say(n.text));
+    else { row.push(say(n.text || 'Could not look for Job Notes', 'err'), btn('Try again', '', () => { notesState.set(notesJob, { state: 'loading', text: '' }); renderNotes(); ask('find'); })); }
+    notesBox.replaceChildren(...row);
+  }
+  function updateNotes() {
+    if (!notesBox) return;
+    const j = jobNow();
+    if (j === notesJob) return;
+    notesJob = j;
+    clearTimeout(notesTimer);
+    if (j) {
+      if (!notesState.has(j)) notesState.set(j, { state: 'loading', text: '' }); // a saved answer shows at once while the lookup checks it
+      notesTimer = setTimeout(() => { if (el.isConnected && notesJob === j) ask('find'); }, 300);
+      notesTimer.unref?.();
+    }
+    renderNotes();
+  }
+
+  // paging
+  let cur = 0;
+  const nav = make('div', 'nav'), back = make('button', '', 'Back'), next = make('button', 'primary', 'Next'), prog = make('span', 'prog');
+  back.type = next.type = 'button';
+  const visible = () => pages.map((_, i) => i).filter(i => !pages[i].hidden);
+  function updateNav() {
+    const v = visible(), pos = v.indexOf(cur);
+    back.hidden = pos <= 0;
+    next.textContent = pos === v.length - 1 ? 'Submit' : 'Next';
+    prog.textContent = `Page ${pos + 1} of ${v.length}`;
+  }
+  function show(i) { cur = i; pages.forEach((p, k) => p.classList.toggle('on', k === i)); updateNav(); }
+
+  function refresh() {
+    const memo = new Map();
+    bindOf.forEach((b, n) => { if (b.calculate) n.textContent = str(b.calculate, n); });
+    groups.forEach(g => { g.el.hidden = !relevantIn(g.node, memo); });
+    controls.forEach(c => { c.wrap.hidden = !relevantIn(c.node, memo); if (c.rebuild && !c.wrap.hidden) c.rebuild(); });
+    updateNav();
+    updateNotes();
+  }
+
+  function submit() {
+    let first = null;
+    pages.forEach((p, i) => { if (p.hidden) return; const bad = check(p); if (bad && !first) first = { i, bad }; });
+    if (first) { show(first.i); first.bad.wrap.scrollIntoView?.({ block: 'center' }); return; }
+    const memo = new Map();
+    bindOf.forEach((b, n) => {
+      if (b.preload === 'timestamp' && b.pp === 'end') n.textContent = new Date().toISOString();
+      if (!relevantIn(n, memo)) { n.textContent = ''; } // answers that no longer apply are not submitted
+    });
+    const instanceId = (nodeAt('/' + formId + '/meta/instanceID')?.textContent || 'uuid:' + uuid());
+    const xmlOut = '<?xml version="1.0"?>\n' + new XMLSerializer().serializeToString(doc.documentElement);
+    const answers = []; // every filled-in value in form order, keyed by its path, like a KoboToolbox submission
+    (function walk(node, path) {
+      for (const c of node.children) {
+        const p = path ? path + '/' + c.localName : c.localName;
+        if (c.children.length) walk(c, p); else { const v = c.textContent.trim(); if (v) answers.push([p, v]); }
+      }
+    })(doc.documentElement, '');
+    const t = nzTime(new Date());
+    document.dispatchEvent(new CustomEvent('xform-submit', {
+      detail: { json: JSON.stringify({ form_id: formId, form_title: title, instance_id: instanceId, time_display: t.display, time_stamp: t.stamp, answers, xml: xmlOut }) },
+    }));
+    // Rust makes the PDF and sends everything in the background (its progress shows in the status line at the top): a fresh form is ready now
+    restart();
+    globalThis.scrollTo?.(0, 0);
+  }
+  next.onclick = () => {
+    const v = visible(), pos = v.indexOf(cur), bad = check(pages[cur]);
+    if (bad) { bad.wrap.scrollIntoView?.({ block: 'center' }); return; }
+    if (pos < v.length - 1) show(v[pos + 1]); else submit();
+  };
+  back.onclick = () => { const v = visible(); show(v[v.indexOf(cur) - 1]); };
+
+  const el = make('div', 'xform');
+  nav.append(back, prog, next);
+  el.append(make('p', 'ftitle', title), ...pages, nav);
+  refresh();
+  renderNotes(); // (shows the prompt until a job is chosen)
+  if (warnings.size) {
+    const d = make('details', 'qerr'); d.append(make('summary', '', 'Part of this form may not behave as designed'));
+    warnings.forEach(w => d.append(make('p', 'hint', w)));
+    el.insertBefore(d, pages[0]);
+  }
+  show(visible()[0] ?? 0);
+  return Object.defineProperty({ el, prefillJob, renderNotes }, 'dirty', { get: () => state.dirty });
+}
+
+/** An object URL for generated bytes (used to open the PDF that was just made). */
+export function blob_url(bytes, mime) { return URL.createObjectURL(new Blob([bytes], { type: mime })); }
+
+/** Milliseconds since 1970 -> "2026-12-10 08:15 NZDT" (used for email dates in the document viewer). */
+export function nz_display(ms) { return nzTime(new Date(ms)).display; }
