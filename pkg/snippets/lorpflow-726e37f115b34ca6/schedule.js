@@ -5,7 +5,7 @@
 // from top to bottom (the width does not matter: it scrolls sideways), with today's day scrolled to the left edge (Monday in any other week).
 // Tapping a job number fires 'job-open' on window; map.js answers by opening the info panel for that job.
 //
-// Job files: once machine.json exists and the machines have been scanned (mjf.js), a job button turns yellow only if the job is on a machine, with small text
+// Job files: once machine.json exists and the machines have been scanned (mjf.js), a job button turns light green if the job is on a machine (otherwise it keeps the usual orange), with small text
 // under the number: "On R2D2", "Locked on R2D2" (open there), "Locked on R2D2 · On C3PO" when several machines have it. Before that the buttons keep their old look.
 //
 // Dev/testing: add ?asof=2026-12-16 to the page address to pretend today is that date.
