@@ -10,7 +10,7 @@
 //
 // Dev/testing: add ?asof=2026-12-16 to the page address to pretend today is that date.
 
-import { mjf_ready, mjf_status, _statusText } from './mjf.js';
+import { mjf_ready, mjf_status } from './mjf.js';
 
 const $ = id => document.getElementById(id);
 const PAD = 12; // the sheet's padding in px (same as the file's own style)
@@ -122,7 +122,7 @@ export function _decorate(sheet, ready = mjf_ready(), status = mjf_status) {
     b.querySelector('small.mjf')?.remove();
     b.classList.remove('onm', 'lockedm');
     if (!ready) continue;
-    const st = status(Number(b.dataset.job)), text = _statusText(st);
+    const st = status(Number(b.dataset.job)), text = st.text;
     if (!text) continue;
     b.classList.add('onm');
     if (st.locked.length) b.classList.add('lockedm');

@@ -1,20 +1,112 @@
-// Keeps the app available offline. Same-origin files are fetched fresh when online (so a deploy is picked up
-// straight away) and served from the cache when there is no signal. Dropbox, map tiles and other sites are never cached here.
-const CACHE = 'lorpflow-v1';
-const SHELL = ['./', 'index.html', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
+// Offline-first app cache. EVERY file of the app (page, scripts, wasm, MapLibre, icons) is stored when the service worker installs and is then
+// served from the cache without asking the network, so the app starts at once and works with nothing but Dropbox behind it.
+// An update is picked up when the files change: tools/mksw (run by build.bat) writes the two lines below with a fingerprint of every file, so a new
+// deploy is a new service worker; it fetches ONLY the files whose fingerprint changed (the others are copied from the old cache), checks each
+// download against its fingerprint, and waits. The page offers "Update" (pwa.js); the old version keeps running until then, so nothing changes under
+// a form that is half filled in. Dropbox, map tiles and other sites are never cached here (the synced Dropbox files live in the encrypted vault).
+const VERSION = 'ef86efee919f8665';
+const FILES = {
+  "icons/apple-touch-icon.png": "30120616e1cf07d3",
+  "icons/icon-192.png": "02f389d2611e581c",
+  "icons/icon-512.png": "bcdb732803849247",
+  "icons/maskable-512.png": "e46c06cc15963211",
+  "index.html": "3966d51daa6ebdfc",
+  "manifest.webmanifest": "4725c7464e3964ec",
+  "pkg/lorpflow.js": "07a1ff4e27ca03c9",
+  "pkg/lorpflow_bg.wasm": "f775a27fd372dae0",
+  "pkg/snippets/lorpflow-726e37f115b34ca6/avd.js": "afe054b8430c0842",
+  "pkg/snippets/lorpflow-726e37f115b34ca6/compass.js": "25ca930c0c41594f",
+  "pkg/snippets/lorpflow-726e37f115b34ca6/editor.js": "f0f581508e02a17b",
+  "pkg/snippets/lorpflow-726e37f115b34ca6/geo.js": "e4d1fd15bbaca1ee",
+  "pkg/snippets/lorpflow-726e37f115b34ca6/inline0.js": "f99da473e6bc601a",
+  "pkg/snippets/lorpflow-726e37f115b34ca6/map.js": "2a54cb9dad195082",
+  "pkg/snippets/lorpflow-726e37f115b34ca6/mapimg.js": "7d6a9c2252598958",
+  "pkg/snippets/lorpflow-726e37f115b34ca6/mjf.js": "4882742d0ea6f28b",
+  "pkg/snippets/lorpflow-726e37f115b34ca6/photojob.js": "8bf22c5104f365c2",
+  "pkg/snippets/lorpflow-726e37f115b34ca6/pwa.js": "68e8d3d7aa3c8b00",
+  "pkg/snippets/lorpflow-726e37f115b34ca6/scan.js": "6b86055c4e54ebda",
+  "pkg/snippets/lorpflow-726e37f115b34ca6/schedule.js": "f3aaa706272c1fd4",
+  "pkg/snippets/lorpflow-726e37f115b34ca6/src/avd.js": "afe054b8430c0842",
+  "pkg/snippets/lorpflow-726e37f115b34ca6/src/compass.js": "25ca930c0c41594f",
+  "pkg/snippets/lorpflow-726e37f115b34ca6/src/editor.js": "f0f581508e02a17b",
+  "pkg/snippets/lorpflow-726e37f115b34ca6/src/geo.js": "e4d1fd15bbaca1ee",
+  "pkg/snippets/lorpflow-726e37f115b34ca6/src/map.js": "2a54cb9dad195082",
+  "pkg/snippets/lorpflow-726e37f115b34ca6/src/mapimg.js": "7d6a9c2252598958",
+  "pkg/snippets/lorpflow-726e37f115b34ca6/src/mjf.js": "4882742d0ea6f28b",
+  "pkg/snippets/lorpflow-726e37f115b34ca6/src/photojob.js": "8bf22c5104f365c2",
+  "pkg/snippets/lorpflow-726e37f115b34ca6/src/pwa.js": "68e8d3d7aa3c8b00",
+  "pkg/snippets/lorpflow-726e37f115b34ca6/src/scan.js": "6b86055c4e54ebda",
+  "pkg/snippets/lorpflow-726e37f115b34ca6/src/schedule.js": "f3aaa706272c1fd4",
+  "pkg/snippets/lorpflow-726e37f115b34ca6/src/vault.js": "0f748f6f827b90f9",
+  "pkg/snippets/lorpflow-726e37f115b34ca6/src/xform.js": "2d0d23a512e37156",
+  "pkg/snippets/lorpflow-726e37f115b34ca6/vault.js": "0f748f6f827b90f9",
+  "pkg/snippets/lorpflow-726e37f115b34ca6/xform.js": "2d0d23a512e37156",
+  "vendor/maplibre/maplibre-gl.css": "698a1831d1d9e6cb",
+  "vendor/maplibre/maplibre-gl.js": "1e88cd9799a17fa1"
+};
 
-self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())));
+const PREFIX = 'lorpflow-', CACHE = PREFIX + VERSION, META = 'sw-manifest.json';
+const PATHS = Object.keys(FILES);
+const abs = p => new URL(p, self.registration.scope).href;
+const ANY = { ignoreSearch: true, ignoreVary: true }; // a CDN's Vary header must never make a stored file "not match"
+
+/** Fingerprint of some bytes: two 32-bit hashes side by side. Must match `fingerprint` in tools/mksw/src/main.rs. */
+function fingerprint(buf) {
+  const b = new Uint8Array(buf);
+  let h1 = 0x811c9dc5, h2 = 0x9747b28c;
+  for (let i = 0; i < b.length; i++) {
+    h1 = Math.imul(h1 ^ b[i], 0x01000193);
+    const t = Math.imul(h2 + b[i], 0x9e3779b1);
+    h2 = t ^ (t >>> 15);
+  }
+  return (h1 >>> 0).toString(16).padStart(8, '0') + (h2 >>> 0).toString(16).padStart(8, '0');
+}
+
+/** The newest earlier version that finished installing: its cache and what each of its files was. */
+async function previous() {
+  for (const name of await caches.keys()) {
+    if (!name.startsWith(PREFIX) || name === CACHE) continue;
+    const cache = await caches.open(name), m = await cache.match(abs(META));
+    if (m) { try { return { cache, files: await m.json() }; } catch (e) { /* unreadable: ignore */ } }
+  }
+  return null;
+}
+
+async function install() {
+  if (!PATHS.length) return;
+  const cache = await caches.open(CACHE), old = await previous();
+  try {
+    await Promise.all(PATHS.map(async p => {
+      const url = abs(p);
+      if (old && old.files[p] === FILES[p]) { // unchanged: no download
+        const hit = await old.cache.match(url, ANY);
+        if (hit) { await cache.put(url, hit); return; }
+      }
+      // ?h= makes the address new, so neither the browser's cache nor GitHub's CDN can hand back an older copy of the file
+      const res = await fetch(url + '?h=' + FILES[p], { cache: 'reload' });
+      if (!res.ok) throw new Error(p + ': ' + res.status);
+      if (fingerprint(await res.clone().arrayBuffer()) !== FILES[p]) throw new Error(p + ': not the file this version was built with (deploy still in progress?)');
+      await cache.put(url, res);
+    }));
+    await cache.put(abs(META), new Response(JSON.stringify(FILES)));  // last: a cache without it is an unfinished install
+  } catch (e) {
+    await caches.delete(CACHE); // all or nothing; the version that is running stays, and the next update check tries again
+    throw e;
+  }
+}
+
+self.addEventListener('install', e => e.waitUntil(install())); // (no skipWaiting: the page asks for it when the person taps Update)
 self.addEventListener('activate', e => e.waitUntil(
-  caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));
+  caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith(PREFIX) && k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));
+self.addEventListener('message', e => { if (e.data === 'skip-waiting') self.skipWaiting(); });
 
 self.addEventListener('fetch', e => {
   const r = e.request, u = new URL(r.url);
-  if (r.method !== 'GET' || u.origin !== location.origin) return;
-  if (r.mode === 'navigate') { e.respondWith(fetch(r).catch(() => caches.match('index.html'))); return; } // OAuth redirects carry ?code=
-  const big = u.pathname.includes('/vendor/'); // large, versioned libraries: cache first
-  e.respondWith(caches.open(CACHE).then(async c => {
-    const hit = await c.match(r);
-    if (big && hit) return hit;
-    try { const res = await fetch(r); if (res.ok) c.put(r, res.clone()); return res; } catch (err) { if (hit) return hit; throw err; }
-  }));
+  if (!PATHS.length || r.method !== 'GET' || u.origin !== location.origin) return;
+  e.respondWith((async () => {
+    const cache = await caches.open(CACHE);
+    // every page load is the app (an OAuth sign-in comes back to ./?code=...)
+    const hit = r.mode === 'navigate' ? await cache.match(abs('index.html'), ANY) : await cache.match(r, ANY);
+    return hit || fetch(r);
+  })());
 });

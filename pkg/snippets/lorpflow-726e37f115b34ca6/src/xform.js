@@ -7,7 +7,6 @@
 // pulldata(), today()/now() in expressions and other non-XPath-1.0 functions.
 
 import { geo_current } from './geo.js';
-import { buildJobsCsv } from './jobs_today.js';
 const NS_JR = 'http://openrosa.org/javarosa';
 const CONTROLS = new Set(['input', 'select', 'select1', 'trigger', 'upload', 'range', 'rank']);
 const $ = id => document.getElementById(id);
@@ -92,18 +91,9 @@ export function nzTime(d) {
   return { stamp: `${p.year}${p.month}${p.day}-${p.hour}${p.minute}`, display: `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute} ${p.timeZoneName}` };
 }
 
-/** Milliseconds since 1970 -> "20261210_081530_042" (New Zealand time, yyyyMMdd_HHmmss_SSS): the name given to every uploaded photo and video. */
-export function nz_stamp(ms) {
-  const f = new Intl.DateTimeFormat('en-NZ', { timeZone: 'Pacific/Auckland', year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
-  const p = Object.fromEntries(f.formatToParts(new Date(ms)).map(x => [x.type, x.value]));
-  return `${p.year}${p.month}${p.day}_${p.hour}${p.minute}${p.second}_${String((Math.floor(ms) % 1000 + 1000) % 1000).padStart(3, '0')}`;
-}
-
 // ---------- module state (what Rust talks to) ----------
 
-let raw = {};          // file name -> text, exactly as synced from Dropbox
-let files = {};        // raw, plus a jobs_today.csv built from currentJobs.geojson when that file is there
+let files = {};        // file name -> text; Rust has already put the jobs_today.csv built from currentJobs.geojson in (src/jobs_today.rs)
 let sel = null;        // selected form file
 let view = null;       // the form currently on screen: { el, name, dirty }
 let wired = false;
@@ -113,23 +103,8 @@ const signature = (f, name) => (f[name] || '') + '\u0001' +
   Object.keys(f).filter(n => /\.csv$/i.test(n)).sort().map(n => n + '\u0002' + f[n]).join('\u0001');
 const titleOf = xml => /<h:title>([^<]*)<\/h:title>/.exec(xml || '')?.[1] || '';
 
-/** currentJobs.geojson + the job points give the form's job list (see jobs_today.js); without currentJobs.geojson the Dropbox CSV is used as before. */
-function withJobs(f) {
-  const csv = buildJobsCsv(f);
-  if (csv == null) return f;
-  const out = {};
-  Object.keys(f).filter(n => n.toLowerCase() !== 'jobs_today.csv').forEach(n => { out[n] = f[n]; });
-  out['jobs_today.csv'] = csv;
-  return out;
-}
-
 function wire() {
   if (wired) return; wired = true;
-  // the list depends on today's date: look again when the app comes back to the screen and every 10 minutes while it is open
-  const recheck = () => { if (!document.hidden && Object.keys(raw).length) set_forms(raw); };
-  document.addEventListener('visibilitychange', recheck);
-  const timer = setInterval(recheck, 10 * 60 * 1000);
-  timer.unref?.(); // (Node only, so the test scripts can exit; a browser timer is just a number)
   $('form-pick').addEventListener('change', e => { sel = e.target.value; localStorage.setItem('xform_sel', sel); start(); });
   $('form-update').addEventListener('click', start);
 }
@@ -137,8 +112,7 @@ function wire() {
 export function set_forms(next) {
   wire();
   const prev = files;
-  raw = Object.assign({}, next);
-  files = withJobs(raw);
+  files = Object.assign({}, next);
   const xmls = Object.keys(files).filter(n => /\.xml$/i.test(n)).sort();
   const pick = $('form-pick');
   pick.replaceChildren(...xmls.map(n => { const o = make('option', '', titleOf(files[n]) || n); o.value = n; return o; }));
@@ -564,4 +538,3 @@ function buildView(xml, csvs, restart) {
 export function blob_url(bytes, mime) { return URL.createObjectURL(new Blob([bytes], { type: mime })); }
 
 /** Milliseconds since 1970 -> "2026-12-10 08:15 NZDT" (used for email dates in the document viewer). */
-export function nz_display(ms) { return nzTime(new Date(ms)).display; }

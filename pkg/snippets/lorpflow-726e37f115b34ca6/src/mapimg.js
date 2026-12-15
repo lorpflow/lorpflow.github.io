@@ -1,22 +1,12 @@
 // The location map for a form PDF: stitches map tiles around a point, draws a red marker, returns JPEG bytes.
 // The browser decodes the tiles and encodes the JPEG; Rust embeds the result in the PDF.
 
-/** Which tiles cover a w x h pixel window centred on (lat, lon) at this zoom, and where each is drawn. */
-export function tile_plan(lat, lon, zoom, w, h) {
-  const n = 2 ** zoom, rad = lat * Math.PI / 180;
-  const px = (lon + 180) / 360 * n * 256, py = (1 - Math.asinh(Math.tan(rad)) / Math.PI) / 2 * n * 256;
-  const left = px - w / 2, top = py - h / 2, tiles = [];
-  for (let ty = Math.floor(top / 256); ty <= Math.floor((top + h - 1) / 256); ty++) {
-    if (ty < 0 || ty >= n) continue;
-    for (let tx = Math.floor(left / 256); tx <= Math.floor((left + w - 1) / 256); tx++)
-      tiles.push({ x: ((tx % n) + n) % n, y: ty, dx: tx * 256 - left, dy: ty * 256 - top });
-  }
-  return tiles;
-}
+// Which tiles cover the window, and where each is drawn, is worked out in Rust (src/tiles.rs) and passed in as `plan`:
+// JSON [{ x, y, dx, dy }, ...] (tile column and row, and its pixel position in the picture).
 
 /** Resolves to Uint8Array (JPEG) or null when no tile could be loaded (offline). */
-export async function map_image(lat, lon, template, zoom, w, h, attribution) {
-  const plan = tile_plan(lat, lon, zoom, w, h);
+export async function map_image(planJson, template, zoom, w, h, attribution) {
+  const plan = JSON.parse(planJson);
   const canvas = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(w, h) : Object.assign(document.createElement('canvas'), { width: w, height: h });
   const g = canvas.getContext('2d');
   g.fillStyle = '#e6e6e6'; g.fillRect(0, 0, w, h);

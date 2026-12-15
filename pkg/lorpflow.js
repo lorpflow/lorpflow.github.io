@@ -1,15 +1,16 @@
 /* @ts-self-types="./lorpflow.d.ts" */
 import { cam_snap, cam_start } from './snippets/lorpflow-726e37f115b34ca6/inline0.js';
+import { compass_sample } from './snippets/lorpflow-726e37f115b34ca6/src/compass.js';
 import { annotate } from './snippets/lorpflow-726e37f115b34ca6/src/editor.js';
 import { geo_current } from './snippets/lorpflow-726e37f115b34ca6/src/geo.js';
 import { map_job_notes } from './snippets/lorpflow-726e37f115b34ca6/src/map.js';
 import { map_image } from './snippets/lorpflow-726e37f115b34ca6/src/mapimg.js';
 import { mjf_result, mjf_set } from './snippets/lorpflow-726e37f115b34ca6/src/mjf.js';
-import { photo_jobs_status } from './snippets/lorpflow-726e37f115b34ca6/src/photojob.js';
+import { photo_jobs_set, photo_jobs_status } from './snippets/lorpflow-726e37f115b34ca6/src/photojob.js';
 import { install_prompt } from './snippets/lorpflow-726e37f115b34ca6/src/pwa.js';
 import { sleep } from './snippets/lorpflow-726e37f115b34ca6/src/scan.js';
 import { vault_del, vault_load_all, vault_put } from './snippets/lorpflow-726e37f115b34ca6/src/vault.js';
-import { blob_url, nz_display, nz_stamp } from './snippets/lorpflow-726e37f115b34ca6/src/xform.js';
+import { blob_url } from './snippets/lorpflow-726e37f115b34ca6/src/xform.js';
 import * as import1 from "./snippets/lorpflow-726e37f115b34ca6/src/xform.js"
 import * as import2 from "./snippets/lorpflow-726e37f115b34ca6/src/map.js"
 import * as import3 from "./snippets/lorpflow-726e37f115b34ca6/src/map.js"
@@ -19,16 +20,14 @@ import * as import6 from "./snippets/lorpflow-726e37f115b34ca6/src/map.js"
 import * as import7 from "./snippets/lorpflow-726e37f115b34ca6/src/photojob.js"
 import * as import8 from "./snippets/lorpflow-726e37f115b34ca6/src/compass.js"
 import * as import9 from "./snippets/lorpflow-726e37f115b34ca6/src/compass.js"
-import * as import10 from "./snippets/lorpflow-726e37f115b34ca6/src/photojob.js"
+import * as import10 from "./snippets/lorpflow-726e37f115b34ca6/src/pwa.js"
 import * as import11 from "./snippets/lorpflow-726e37f115b34ca6/src/pwa.js"
 import * as import12 from "./snippets/lorpflow-726e37f115b34ca6/src/pwa.js"
 import * as import13 from "./snippets/lorpflow-726e37f115b34ca6/src/pwa.js"
-import * as import14 from "./snippets/lorpflow-726e37f115b34ca6/src/pwa.js"
-import * as import15 from "./snippets/lorpflow-726e37f115b34ca6/src/map.js"
-import * as import16 from "./snippets/lorpflow-726e37f115b34ca6/inline0.js"
-import * as import17 from "./snippets/lorpflow-726e37f115b34ca6/src/geo.js"
-import * as import18 from "./snippets/lorpflow-726e37f115b34ca6/src/scan.js"
-import * as import19 from "./snippets/lorpflow-726e37f115b34ca6/src/compass.js"
+import * as import14 from "./snippets/lorpflow-726e37f115b34ca6/src/map.js"
+import * as import15 from "./snippets/lorpflow-726e37f115b34ca6/inline0.js"
+import * as import16 from "./snippets/lorpflow-726e37f115b34ca6/src/geo.js"
+import * as import17 from "./snippets/lorpflow-726e37f115b34ca6/src/scan.js"
 
 
 export function main() {
@@ -117,6 +116,13 @@ function __wbg_get_imports() {
         __wbg_click_c6eff13daacf9806: function(arg0) {
             arg0.click();
         },
+        __wbg_compass_sample_4e7d90ab5e569a0a: function(arg0, arg1) {
+            const ret = compass_sample(arg1);
+            const ptr1 = passStringToWasm0(ret, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            const len1 = WASM_VECTOR_LEN;
+            getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 1, len1, true);
+            getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 0, ptr1, true);
+        },
         __wbg_createElement_de4a31ed2fb252be: function() { return handleError(function (arg0, arg1, arg2) {
             const ret = arg0.createElement(getStringFromWasm0(arg1, arg2));
             return ret;
@@ -133,6 +139,10 @@ function __wbg_get_imports() {
             const ret = decodeURIComponent(getStringFromWasm0(arg0, arg1));
             return ret;
         }, arguments); },
+        __wbg_documentElement_5e44e37dd0181a81: function(arg0) {
+            const ret = arg0.documentElement;
+            return isLikeNone(ret) ? 0 : addToExternrefTable0(ret);
+        },
         __wbg_document_3b5c3071b43e97ee: function(arg0) {
             const ret = arg0.document;
             return isLikeNone(ret) ? 0 : addToExternrefTable0(ret);
@@ -336,8 +346,8 @@ function __wbg_get_imports() {
             const ret = arg0.location;
             return ret;
         },
-        __wbg_map_image_656da28ec94803f8: function() { return handleError(function (arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8) {
-            const ret = map_image(arg0, arg1, getStringFromWasm0(arg2, arg3), arg4 >>> 0, arg5 >>> 0, arg6 >>> 0, getStringFromWasm0(arg7, arg8));
+        __wbg_map_image_c3632c0de62565d4: function() { return handleError(function (arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8) {
+            const ret = map_image(getStringFromWasm0(arg0, arg1), getStringFromWasm0(arg2, arg3), arg4 >>> 0, arg5 >>> 0, arg6 >>> 0, getStringFromWasm0(arg7, arg8));
             return ret;
         }, arguments); },
         __wbg_map_job_notes_6ba802800de76f28: function(arg0, arg1, arg2, arg3, arg4) {
@@ -396,10 +406,6 @@ function __wbg_get_imports() {
             const ret = new Headers();
             return ret;
         }, arguments); },
-        __wbg_new_37eb45aaf5eeb820: function() {
-            const ret = new Array();
-            return ret;
-        },
         __wbg_new_96baed0986e0d99f: function() { return handleError(function (arg0, arg1) {
             const ret = new URL(getStringFromWasm0(arg0, arg1));
             return ret;
@@ -432,20 +438,6 @@ function __wbg_get_imports() {
             const ret = Date.now();
             return ret;
         },
-        __wbg_nz_display_c9f9a8c47a949efd: function(arg0, arg1) {
-            const ret = nz_display(arg1);
-            const ptr1 = passStringToWasm0(ret, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-            const len1 = WASM_VECTOR_LEN;
-            getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 1, len1, true);
-            getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 0, ptr1, true);
-        },
-        __wbg_nz_stamp_17b2cc03cf8cdd50: function(arg0, arg1) {
-            const ret = nz_stamp(arg1);
-            const ptr1 = passStringToWasm0(ret, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-            const len1 = WASM_VECTOR_LEN;
-            getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 1, len1, true);
-            getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 0, ptr1, true);
-        },
         __wbg_ok_670a05555db5f713: function(arg0) {
             const ret = arg0.ok;
             return ret;
@@ -464,9 +456,19 @@ function __wbg_get_imports() {
             getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 1, len1, true);
             getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 0, ptr1, true);
         }, arguments); },
+        __wbg_photo_jobs_set_8ecc313f9bd51fab: function(arg0, arg1) {
+            photo_jobs_set(getStringFromWasm0(arg0, arg1));
+        },
         __wbg_photo_jobs_status_a2e33f6a642af017: function(arg0, arg1) {
             photo_jobs_status(getStringFromWasm0(arg0, arg1));
         },
+        __wbg_platform_52fc79c201f26d9a: function() { return handleError(function (arg0, arg1) {
+            const ret = arg1.platform;
+            const ptr1 = passStringToWasm0(ret, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            const len1 = WASM_VECTOR_LEN;
+            getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 1, len1, true);
+            getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 0, ptr1, true);
+        }, arguments); },
         __wbg_preventDefault_cfb06b02e7406899: function(arg0) {
             arg0.preventDefault();
         },
@@ -475,10 +477,6 @@ function __wbg_get_imports() {
         },
         __wbg_prototypesetcall_e760fe902661189e: function(arg0, arg1, arg2) {
             Uint8ClampedArray.prototype.set.call(getArrayU8FromWasm0(arg0, arg1), arg2);
-        },
-        __wbg_push_c9f4893fc209f768: function(arg0, arg1) {
-            const ret = arg0.push(arg1);
-            return ret;
         },
         __wbg_querySelectorAll_bd785907acdf7800: function() { return handleError(function (arg0, arg1, arg2) {
             const ret = arg0.querySelectorAll(getStringFromWasm0(arg1, arg2));
@@ -496,6 +494,9 @@ function __wbg_get_imports() {
         }, arguments); },
         __wbg_removeAttribute_735f25a801a701e1: function() { return handleError(function (arg0, arg1, arg2) {
             arg0.removeAttribute(getStringFromWasm0(arg1, arg2));
+        }, arguments); },
+        __wbg_removeEventListener_4e20bd5fac3de092: function() { return handleError(function (arg0, arg1, arg2, arg3) {
+            arg0.removeEventListener(getStringFromWasm0(arg1, arg2), arg3);
         }, arguments); },
         __wbg_removeItem_6db621e167d16a1c: function() { return handleError(function (arg0, arg1, arg2) {
             arg0.removeItem(getStringFromWasm0(arg1, arg2));
@@ -681,12 +682,12 @@ function __wbg_get_imports() {
             return ret;
         },
         __wbindgen_generic_0000000000000002: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("Event")], shim_idx: 11, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("Event")], shim_idx: 14, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_7480785aa6dd4085___convert__closures_____invoke___web_sys_db5037524ca38ae___features__gen_Event__Event______true_);
             return ret;
         },
         __wbindgen_generic_0000000000000003: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [], shim_idx: 9, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [], shim_idx: 12, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_7480785aa6dd4085___convert__closures_____invoke_______true_);
             return ret;
         },
@@ -721,16 +722,14 @@ function __wbg_get_imports() {
         "./snippets/lorpflow-726e37f115b34ca6/src/photojob.js": import7,
         "./snippets/lorpflow-726e37f115b34ca6/src/compass.js": import8,
         "./snippets/lorpflow-726e37f115b34ca6/src/compass.js": import9,
-        "./snippets/lorpflow-726e37f115b34ca6/src/photojob.js": import10,
+        "./snippets/lorpflow-726e37f115b34ca6/src/pwa.js": import10,
         "./snippets/lorpflow-726e37f115b34ca6/src/pwa.js": import11,
         "./snippets/lorpflow-726e37f115b34ca6/src/pwa.js": import12,
         "./snippets/lorpflow-726e37f115b34ca6/src/pwa.js": import13,
-        "./snippets/lorpflow-726e37f115b34ca6/src/pwa.js": import14,
-        "./snippets/lorpflow-726e37f115b34ca6/src/map.js": import15,
-        "./snippets/lorpflow-726e37f115b34ca6/inline0.js": import16,
-        "./snippets/lorpflow-726e37f115b34ca6/src/geo.js": import17,
-        "./snippets/lorpflow-726e37f115b34ca6/src/scan.js": import18,
-        "./snippets/lorpflow-726e37f115b34ca6/src/compass.js": import19,
+        "./snippets/lorpflow-726e37f115b34ca6/src/map.js": import14,
+        "./snippets/lorpflow-726e37f115b34ca6/inline0.js": import15,
+        "./snippets/lorpflow-726e37f115b34ca6/src/geo.js": import16,
+        "./snippets/lorpflow-726e37f115b34ca6/src/scan.js": import17,
     };
 }
 

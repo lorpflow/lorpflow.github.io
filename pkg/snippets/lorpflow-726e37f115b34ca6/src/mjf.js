@@ -6,28 +6,11 @@
 // Nothing is shown (the schedule keeps its old look) until machine.json exists and the first scan has finished.
 
 const $ = id => (typeof document !== 'undefined' ? document.getElementById(id) : null);
-let machines = [], files = [], ready = false, lastJson = '';
+let machines = [], jobs = {}, ready = false, lastJson = '';
 
-// ---------- pure helpers (tested in dev/checks/mjf.mjs) ----------
-/** Which machines hold this job: `locked` where any of its files is open there, `on` where it sits closed. Machines in machine.json order. */
-export function _statusFor(list, order, job) {
-  const mine = (list || []).filter(f => f.job === job);
-  const locked = [], on = [];
-  for (const m of order || []) {
-    const here = mine.filter(f => f.machine === m);
-    if (!here.length) continue;
-    (here.some(f => f.locked) ? locked : on).push(m);
-  }
-  return { locked, on };
-}
-export function _statusText(st) {
-  return [st.locked.length ? `Locked on ${st.locked.join(', ')}` : '', st.on.length ? `On ${st.on.join(', ')}` : ''].filter(Boolean).join(' · ');
-}
-/** Every file of this job, on every machine: machine order, then name. */
-export function _filesFor(list, order, job) {
-  const rank = m => { const i = (order || []).indexOf(m); return i < 0 ? 999 : i; };
-  return (list || []).filter(f => f.job === job).sort((a, b) => rank(a.machine) - rank(b.machine) || a.name.localeCompare(b.name));
-}
+// The status and the file lists are worked out in Rust (src/machines.rs `by_job`): per job, the machines where it is open (`locked`) and closed (`on`),
+// the schedule's text for that, and every file of the job in order.
+const NONE = Object.freeze({ locked: [], on: [], text: '', files: [] });
 
 // ---------- state from Rust ----------
 export function mjf_set(json) {
@@ -35,12 +18,12 @@ export function mjf_set(json) {
   let d; try { d = JSON.parse(json); } catch (e) { return; }
   lastJson = json;
   machines = Array.isArray(d.machines) ? d.machines.map(String) : [];
-  files = Array.isArray(d.files) ? d.files.filter(f => f && f.machine && f.name) : [];
+  jobs = d.jobs && typeof d.jobs === 'object' ? d.jobs : {};
   ready = machines.length > 0;
   document.dispatchEvent(new CustomEvent('mjf-changed'));
 }
 export const mjf_ready = () => ready;
-export const mjf_status = job => _statusFor(files, machines, job);
+export const mjf_status = job => jobs[job] || NONE;
 export const mjf_machines = () => machines.slice();
 export function mjf_result(text, ok) { document.dispatchEvent(new CustomEvent('mjf-result', { detail: { text, ok } })); }
 
@@ -60,7 +43,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
 function render() {
   if (!box || !box.isConnected) return;
   if (!ready) { box.replaceChildren(); return; }
-  const list = _filesFor(files, machines, boxJob), out = [el('h4', 'mjf-h', 'Job files')];
+  const list = (jobs[boxJob] || NONE).files, out = [el('h4', 'mjf-h', 'Job files')];
   if (!list.length) out.push(el('p', 'hint', 'No job file (.mjf) on any machine'));
   for (const f of list) {
     const open = pick && pick.machine === f.machine && pick.name === f.name;

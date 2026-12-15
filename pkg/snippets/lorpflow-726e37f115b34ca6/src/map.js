@@ -15,8 +15,7 @@
 // layer types: geojson-dropbox | geojson | wfs | arcgis-features | arcgis-dynamic | arcgis-tiles | arcgis-image | raster-tiles
 
 import { geo_start, geo_last, geo_current } from './geo.js';
-import { navigate, _platform } from './nav.js';
-import { isCurrentJobsFile } from './jobs_today.js';
+const isCurrentJobsFile = n => /^currentjobs\.geojson$/i.test(n); // (the schedule, not a layer; same rule as jobs_today.rs)
 import { mjf_mount } from './mjf.js';
 import { avd1946FromNzvd } from './avd.js';
 const $ = id => document.getElementById(id);
@@ -453,7 +452,7 @@ function renderJob() {
   const c = _centre(h.geometry);
   if (c) {
     row.append(btn('Map', 'primary', () => jumpToMap(c)));
-    if (_platform()) row.append(btn('Navigate', 'primary mp-nav', () => navigate(c[1], c[0], h.value || h.name)));
+    if (document.documentElement.dataset.nav) row.append(btn('Navigate', 'primary mp-nav', () => window.dispatchEvent(new CustomEvent('job-navigate', { detail: { lat: c[1], lon: c[0], label: h.value || h.name } })))); // Rust opens the phone's navigation app (nav.rs); it sets data-nav on phones only
   } else if (!status) status = say('This job is not on the map');
   box.replaceChildren(row, ...(status ? [status] : []));
 }
