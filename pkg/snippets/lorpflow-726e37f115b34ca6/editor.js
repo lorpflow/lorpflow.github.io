@@ -1,9 +1,11 @@
 // Photo markup editor: draw with a finger, place typed text, then flatten everything into a JPEG File.
+// Text tool: dragging the picture moves it (any direction) so the part you want can be brought above the phone's keyboard; a tap (no drag) places the typed text there.
 // Resolves with the File, or null if the user cancels. Driven by the #editor markup in index.html.
 // `north` (optional) comes from compass.js: {ok:true, arrowDeg} draws a north arrow top right (arrowDeg = clockwise turn from the picture's
 // "up" to north); {ok:false, reason} draws nothing and shows the reason on a bar, so a missing arrow is never a surprise.
 
 const MAX_SIDE = 3072; // longest edge of the saved image
+const DRAG_PX = 8;     // a finger that moves less than this is a tap
 let color = '#ff3b30', edge = '#ffffff', size = 1; // remembered between photos
 
 export async function annotate(file, north = null) {
@@ -16,7 +18,7 @@ export async function annotate(file, north = null) {
   const ctx = cv.getContext('2d');
 
   const items = [];
-  let tool = 'draw', cur = null;
+  let tool = 'draw', cur = null, drag = null, panX = 0, panY = 0; // pan: how far the picture has been dragged on screen (CSS px) in the text tool
   const lineW = () => unit / [500, 250, 120][size];
   const fontPx = () => unit / [50, 30, 18][size];
 
@@ -57,12 +59,15 @@ export async function annotate(file, north = null) {
   return new Promise(resolve => {
     const ac = new AbortController();
     const on = (el, ev, fn) => el.addEventListener(ev, fn, { signal: ac.signal });
-    const finish = v => { ac.abort(); ed.hidden = true; bmp.close(); resolve(v); };
+    const finish = v => { ac.abort(); ed.hidden = true; cv.style.transform = ''; cv.style.cursor = ''; bmp.close(); resolve(v); };
     const press = (list, chosen) => list.forEach(x => x.setAttribute('aria-pressed', x === chosen));
     const swatches = [...ed.querySelectorAll('.sw')], sizes = [...ed.querySelectorAll('.sz')];
 
+    const showPan = () => { cv.style.transform = panX || panY ? `translate(${panX}px, ${panY}px)` : ''; };
     const setTool = t => {
-      tool = t;
+      tool = t; drag = null;
+      if (t !== 'text') { panX = panY = 0; showPan(); } // drawing always starts with the picture back in place
+      cv.style.cursor = t === 'text' ? 'grab' : '';
       $('ed-draw').setAttribute('aria-pressed', t === 'draw');
       $('ed-type').setAttribute('aria-pressed', t === 'text');
       $('ed-text-row').hidden = t !== 'text';
@@ -73,13 +78,18 @@ export async function annotate(file, north = null) {
       return [(e.clientX - r.left) * W / r.width, (e.clientY - r.top) * H / r.height];
     };
 
+    const place = e => {
+      const s = input.value.trim();
+      if (!s) { input.focus(); return; }
+      const it = { t: 'x', s, c: color, e: edge, f: fontPx(), p: pt(e) };
+      items.push(it); drawItem(it); input.value = '';
+    };
     on(cv, 'pointerdown', e => {
-      e.preventDefault();
+      e.preventDefault(); // (this also keeps the keyboard up while the picture is dragged and tapped)
       if (tool === 'text') {
-        const s = input.value.trim();
-        if (!s) { input.focus(); return; }
-        const it = { t: 'x', s, c: color, e: edge, f: fontPx(), p: pt(e) };
-        items.push(it); drawItem(it); input.value = '';
+        if (drag) return; // one finger at a time
+        cv.setPointerCapture(e.pointerId);
+        drag = { id: e.pointerId, x: e.clientX, y: e.clientY, px: panX, py: panY, moved: false };
         return;
       }
       cv.setPointerCapture(e.pointerId);
@@ -87,10 +97,24 @@ export async function annotate(file, north = null) {
       cur = { t: 's', c: color, w: lineW(), p: [[x, y], [x + 0.01, y]] }; // a tap leaves a dot
       segment(cur);
     });
-    on(cv, 'pointermove', e => { if (cur) { cur.p.push(pt(e)); segment(cur); } });
+    on(cv, 'pointermove', e => {
+      if (drag) {
+        if (e.pointerId !== drag.id) return;
+        const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+        if (!drag.moved && Math.hypot(dx, dy) < DRAG_PX) return; // a wobbling tap is still a tap
+        drag.moved = true;
+        const r = cv.getBoundingClientRect(); // (moving the picture does not change its size)
+        panX = Math.max(-r.width * 0.9, Math.min(r.width * 0.9, drag.px + dx));
+        panY = Math.max(-r.height * 0.9, Math.min(r.height * 0.9, drag.py + dy));
+        showPan();
+      } else if (cur) { cur.p.push(pt(e)); segment(cur); }
+    });
     const end = () => { if (cur) { items.push(cur); cur = null; } };
-    on(cv, 'pointerup', end);
-    on(cv, 'pointercancel', end);
+    on(cv, 'pointerup', e => {
+      if (drag) { const d = drag; drag = null; if (e.pointerId === d.id && !d.moved) place(e); return; } // tap, not drag: place the text here
+      end();
+    });
+    on(cv, 'pointercancel', () => { drag = null; end(); });
 
     swatches.forEach(b => on(b, 'click', () => { color = b.dataset.c; edge = b.dataset.o; press(swatches, b); }));
     sizes.forEach(b => on(b, 'click', () => { size = +b.dataset.i; press(sizes, sizes[size]); }));
@@ -105,7 +129,7 @@ export async function annotate(file, north = null) {
 
     press(swatches, swatches.find(b => b.dataset.c === color) || swatches[0]);
     press(sizes, sizes[size]);
-    input.value = '';
+    input.value = ''; panX = panY = 0; showPan();
     const note = $('ed-note');
     if (note) {
       note.hidden = !north;

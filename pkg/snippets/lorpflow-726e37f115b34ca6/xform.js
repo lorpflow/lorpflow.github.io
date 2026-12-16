@@ -91,6 +91,56 @@ export function nzTime(d) {
   return { stamp: `${p.year}${p.month}${p.day}-${p.hour}${p.minute}`, display: `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute} ${p.timeZoneName}` };
 }
 
+// ---------- tick boxes in two columns ----------
+// The choices of a select / select1 question go in one or two columns, whichever reads best: two columns that line up (the second column starts at the same
+// place on every row; it need not be the middle of the screen: the first column is only as wide as its longest choice), the split chosen so the list is as short
+// as possible; a long label may wrap, and with fewer than 3 choices, or when two columns would be worse, there is one column.
+const COL_GAP = 20, MIN_COL = 130; // px
+
+/** widths: each choice's natural one-line width (px); W: room (px). Returns { cols: 1 } or { cols: 2, rows, w1, w2, fits } (rows = choices in the first column). */
+export function _columns(widths, W, gap = COL_GAP, minCol = MIN_COL) {
+  const n = widths.length, lines = (w, c) => Math.max(1, Math.ceil(w / c)), sum = (a, c) => a.reduce((t, w) => t + lines(w, c), 0);
+  const score = (rows, total) => rows + 0.25 * (total - n); // wrapped lines cost a little more than whole rows
+  const one = sum(widths, W);
+  let best = { cols: 1 }, cost = score(one, one);
+  if (n < 3 || W < 2 * minCol + gap) return best;
+  const room = W - gap;
+  for (let k = Math.ceil(n / 2); k < n; k++) { // k choices in the first column (read top to bottom), the rest in the second
+    const a = widths.slice(0, k), b = widths.slice(k);
+    let w1 = Math.max(...a), w2 = Math.max(...b);
+    const fits = w1 + w2 <= room;
+    // when one line each does not fit: both columns shrink in proportion, or one column keeps its natural width and the other takes the rest (its long labels wrap); the best of these
+    const f = room / (w1 + w2), tries = fits ? [[w1, w2]] : [[w1 * f, w2 * f], [w1, room - w1], [room - w2, w2]];
+    for (const [x1, x2] of tries) {
+      if ((x1 < w1 && x1 < minCol) || (x2 < w2 && x2 < minCol)) continue; // a column is never squeezed into a sliver (one that already fits on a line is fine, however short)
+      const l1 = sum(a, x1), l2 = sum(b, x2), c = score(Math.max(l1, l2), l1 + l2);
+      if (c < cost - 1e-9) { cost = c; best = { cols: 2, rows: k, w1: x1, w2: x2, fits }; }
+    }
+  }
+  return best;
+}
+
+function fitColumns(holder) {
+  const labels = [...holder.children].filter(c => c.matches('label.opt')), W = holder.clientWidth;
+  const clear = () => { holder.classList.remove('cols2'); holder.style.gridTemplateColumns = holder.style.gridTemplateRows = ''; };
+  clear();
+  if (!W || labels.length < 3) return; // hidden right now (it is laid out when it is shown) or too few to split
+  holder.classList.add('measure'); // every choice on one line, as wide as it wants
+  const widths = labels.map(l => Math.ceil(l.getBoundingClientRect().width) + 1);
+  holder.classList.remove('measure');
+  const r = _columns(widths, W);
+  if (r.cols !== 2) return;
+  holder.classList.add('cols2');
+  holder.style.gridTemplateRows = `repeat(${r.rows}, auto)`;
+  holder.style.gridTemplateColumns = r.fits ? `${Math.ceil(r.w1)}px minmax(0, 1fr)` : `minmax(0, ${r.w1.toFixed(1)}fr) minmax(0, ${r.w2.toFixed(1)}fr)`;
+}
+
+// Choices are laid out again when the room changes (the phone is turned) and when the page they are on is shown for the first time.
+function watchColumns(holder) {
+  if (typeof ResizeObserver === 'undefined') return;
+  new ResizeObserver(() => { if (holder.clientWidth !== holder._fitW) { holder._fitW = holder.clientWidth; fitColumns(holder); } }).observe(holder);
+}
+
 // ---------- module state (what Rust talks to) ----------
 
 let files = {};        // file name -> text; Rust has already put the jobs_today.csv built from currentJobs.geojson in (src/jobs_today.rs)
@@ -322,6 +372,7 @@ function buildView(xml, csvs, restart) {
       }
     } else if (kind === 'select' || kind === 'select1') {
       const multi = kind === 'select', holder = make('div', 'opts'); wrap.append(holder);
+      watchColumns(holder);
       let key = '';
       const draw = () => {
         const items = itemsOf(c); key = JSON.stringify(items);
@@ -340,6 +391,7 @@ function buildView(xml, csvs, restart) {
           inp.onchange = () => set(multi ? [...holder.querySelectorAll('input:checked')].map(x => x.value).join(' ') : i.value);
           l.append(inp, ' ' + i.label); holder.append(l);
         });
+        holder._fitW = holder.clientWidth; fitColumns(holder); // (does nothing while the page is hidden: the observer does it when it is shown)
       };
       draw();
       if (/\[/.test(kid(c, 'itemset')?.getAttribute('nodeset') || '')) ctl.rebuild = () => { if (JSON.stringify(itemsOf(c)) !== key) draw(); };

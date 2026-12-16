@@ -134,3 +134,9 @@ export function avd1946FromNzvd(h, lon, lat) {
   const off = Number.isFinite(h) ? nzvdToAvd1946Offset(lon, lat) : null;
   return off == null ? null : Math.round((h + off) * 1000) / 1000;
 }
+
+/** The NZVD2016 height (metres, to the millimetre) for an Auckland 1946 height at this position: the AVD height minus the grid offset. Null if outside the grid or the height is not a number. */
+export function nzvdFromAvd1946(h, lon, lat) {
+  const off = Number.isFinite(h) ? nzvdToAvd1946Offset(lon, lat) : null;
+  return off == null ? null : Math.round((h - off) * 1000) / 1000;
+}

@@ -9,15 +9,15 @@
 // named by its `marker` property (symbols/xxx.webp, in the LORPflow folder), at every zoom. Other jobs in jobs.geojson are drawn as before but only from zoom 13.
 //   survey marks: a `wfs` layer with  "join": { url, typeName, key? }  is merged with a second WFS layer on a shared field (marks.key, default geodetic_code): one point per mark, not two.
 //     "marks" (optional) names the fields: heightField (normal_orthometric_height), systemField (coordinate_system), conditionField (mark_condition), key, nzvd / avd (the coordinate system names),
-//     gone (the conditions drawn as a red cross: Destroyed, Searched For and Not Found). A mark with a New Zealand Vertical Datum 2016 height gets "10.302 NZVD" above its point; a mark that also has an
-//     Auckland Vertical Datum 1946 height gets the NZVD2016 height converted to Auckland 1946 (LINZ's offset grid, avd.js) below it as "10.624 Calc".
+//     gone (the conditions drawn as a red cross: Destroyed, Searched For and Not Found). A mark with a New Zealand Vertical Datum 2016 height gets "10.302 NZVD" above its point; a mark that has an
+//     Auckland Vertical Datum 1946 height gets that height converted to NZVD2016 (minus LINZ's offset grid, avd.js) below its point as "10.278 Calc". Auckland 1946 heights themselves are never shown.
 //   a layer's  tileMaxzoom  the deepest zoom its tiles exist at (default 19 for tiled layers; the basemap's `maxzoom` defaults to 22): deeper than that the tiles are stretched (overzoom)
 // layer types: geojson-dropbox | geojson | wfs | arcgis-features | arcgis-dynamic | arcgis-tiles | arcgis-image | raster-tiles
 
 import { geo_start, geo_last, geo_current } from './geo.js';
 const isCurrentJobsFile = n => /^currentjobs\.geojson$/i.test(n); // (the schedule, not a layer; same rule as jobs_today.rs)
 import { mjf_mount } from './mjf.js';
-import { avd1946FromNzvd } from './avd.js';
+import { nzvdFromAvd1946 } from './avd.js';
 const $ = id => document.getElementById(id);
 const LS_GROUPS = 'map_groups_on';
 const GJ = { type: 'FeatureCollection', features: [] };
@@ -166,9 +166,10 @@ const norm = s => String(s ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
 const mm = h => h.toFixed(3);
 
 /** Marks (`base`) and the heights layer (`joined`), both as GeoJSON in degrees, combined on the shared field (geodetic_code): one point per mark, whichever layer has it.
- *  Added to each mark: nzvd_height, avd1946_height_calc (or avd1946_height), and for the map `_above` ("10.302 NZVD"), `_below` ("10.624 Calc") and `_gone` (Destroyed / not found).
- *  A mark has one height record per coordinate system. The Auckland 1946 label is shown for marks that have an Auckland 1946 record: it is the NZVD2016 height converted with
- *  LINZ's grid ("Calc"); if there is no NZVD2016 height to convert, the record's own height is shown as "AVD". */
+ *  Added to each mark: nzvd_height, nzvd_height_calc, and for the map `_above` ("10.302 NZVD"), `_below` ("10.278 Calc") and `_gone` (Destroyed / not found).
+ *  A mark has one height record per coordinate system. Only NZVD2016 heights are ever shown: the record's own NZVD2016 height above the point, and, for a mark that has an
+ *  Auckland 1946 height, that height minus LINZ's grid offset (converted to NZVD2016) below it as "Calc", whether or not the mark also has an NZVD2016 record.
+ *  Outside the grid (Auckland, Hamilton, Tauranga) there is no conversion and nothing is shown for the Auckland 1946 height. */
 export function _mergeMarks(base, joined, opt = {}) {
   const o = Object.assign({}, MARK_FIELDS, opt), entries = new Map();
   let anon = 0;
@@ -177,7 +178,7 @@ export function _mergeMarks(base, joined, opt = {}) {
   for (const f of joined?.features || []) {
     const p = f?.properties || {}, code = p[o.key];
     if (code == null || code === '') continue;
-    const e = entry(f, code), sys = norm(p[o.systemField]), h = p[o.heightField] === '' ? NaN : Number(p[o.heightField]);
+    const e = entry(f, code), sys = norm(p[o.systemField]), h = p[o.heightField] == null || p[o.heightField] === '' ? NaN : Number(p[o.heightField]); // (a null height is no height, not 0)
     if (sys === norm(o.nzvd) && e.nzvd == null && Number.isFinite(h)) e.nzvd = h;
     if (sys === norm(o.avd)) { e.hasAvd = true; if (e.avd == null && Number.isFinite(h)) e.avd = h; }
     if (!e.condition) e.condition = p[o.conditionField] || '';
@@ -186,11 +187,8 @@ export function _mergeMarks(base, joined, opt = {}) {
   for (const e of entries.values()) {
     const props = Object.assign({}, e.f.properties), c = _centre(e.f.geometry);
     if (e.nzvd != null) { props.nzvd_height = e.nzvd; props._above = `${mm(e.nzvd)} NZVD`; }
-    if (e.hasAvd) {
-      const calc = e.nzvd != null && c ? avd1946FromNzvd(e.nzvd, c[0], c[1]) : null;
-      if (calc != null) { props.avd1946_height_calc = calc; props._below = `${mm(calc)} Calc`; }
-      else if (e.avd != null) { props.avd1946_height = e.avd; props._below = `${mm(e.avd)} AVD`; }
-    }
+    const calc = e.avd != null && c ? nzvdFromAvd1946(e.avd, c[0], c[1]) : null; // Auckland 1946 height -> NZVD2016 (the AVD figure itself is never shown)
+    if (calc != null) { props.nzvd_height_calc = calc; props._below = `${mm(calc)} Calc`; }
     if (gone.has(norm(e.condition))) props._gone = true;
     features.push(Object.assign({}, e.f, { properties: props }));
   }
@@ -252,7 +250,7 @@ export function _buildStyle(cfg, fileTexts, saved, me, sel) {
               layout: { visibility: vis, 'icon-image': img, 'icon-anchor': 'left', 'icon-offset': [(st.radius || 5) + 3, 0], 'icon-padding': 2 } })));
             add(lz(zoom({ id: d.id + ':label', type: 'symbol', source: src, filter: ['all', ['has', lab.field], notPoint],
               layout: { visibility: vis, 'icon-image': img, 'icon-anchor': 'center', 'icon-padding': 2 } })));
-            if (marks) { // heights: NZVD above the point, the Auckland 1946 figure below it (the name stays beside it)
+            if (marks) { // heights: the NZVD2016 height above the point, the NZVD2016 height calculated from Auckland 1946 below it (the name stays beside it)
               const r = (st.radius || 5) + 3, h = f => ['concat', 'lbl:', d.id, ':', ['to-string', ['get', f]]];
               add(lz(zoom({ id: d.id + ':label-above', type: 'symbol', source: src, filter: ['all', ['has', '_above'], isPoint],
                 layout: { visibility: vis, 'icon-image': h('_above'), 'icon-anchor': 'bottom', 'icon-offset': [0, -r], 'icon-padding': 2 } })));
@@ -559,7 +557,7 @@ export function _credits(cfg) {
   const plain = h => String(h || '').replace(/<[^>]*>/g, '').replace(/&copy;/gi, '©').replace(/&amp;/g, '&').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
   const all = [cfg?.basemap?.attribution, ...(cfg?.groups || []).flatMap(g => (g.layers || []).map(l => l.attribution))];
   const out = [...new Set(all.map(plain).filter(Boolean))];
-  if ((cfg?.groups || []).some(g => (g.layers || []).some(l => l.join))) out.push('Auckland 1946 heights calculated with the LINZ vertical datum relationship grid (CC BY 4.0)');
+  if ((cfg?.groups || []).some(g => (g.layers || []).some(l => l.join))) out.push('NZVD2016 heights calculated from Auckland 1946 heights with the LINZ vertical datum relationship grid (CC BY 4.0)');
   return out;
 }
 function renderCredits() {

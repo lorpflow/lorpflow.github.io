@@ -157,7 +157,7 @@ details.qerr summary{cursor:pointer}
 .etop{justify-content:space-between}
 .gap{flex:1}
 .enote{margin:0;padding:.45rem .75rem;font-size:.85rem}.enote.ok{background:#173324;color:#cdeedb}.enote.bad{background:#5a1a1a;color:#ffe0e0;font-weight:600}
-.estage{position:relative;flex:1;min-height:0}
+.estage{position:relative;flex:1;min-height:0;overflow:hidden}
 #ed-canvas{position:absolute;inset:0;margin:auto;max-width:100%;max-height:100%;touch-action:none;background:#000}
 .sw{width:2.25rem;height:2.25rem;min-height:0!important;padding:0!important;border-radius:50%!important;border:2px solid #fff!important}
 .sz{min-width:2.75rem;padding:.4rem .6rem!important}
@@ -183,6 +183,10 @@ details.qerr summary{cursor:pointer}
 .opts{display:flex;gap:1.25rem;flex-wrap:wrap;margin:.5rem 0 0}
 .opts label{display:flex;gap:.5rem;align-items:center;min-height:2.75rem}
 .opts input{accent-color:var(--acc);width:1.15rem;height:1.15rem}
+.xform .opts{display:block;gap:0;margin:.25rem 0 0}
+.xform .opts label.opt{min-height:2.75rem;line-height:1.25}
+.xform .opts.cols2{display:grid;grid-auto-flow:column;column-gap:1.25rem}
+.xform .opts.measure{display:flex;flex-direction:column;align-items:flex-start}.xform .opts.measure label{width:max-content;white-space:nowrap}
 </style>
 </head>
 <body>
@@ -318,7 +322,7 @@ details.qerr summary{cursor:pointer}
   <div class="estage"><canvas id="ed-canvas"></canvas></div>
   <div class="etools">
     <div class="erow" id="ed-text-row" hidden>
-      <input id="ed-text" type="text" maxlength="80" placeholder="Type text, then tap the photo" autocomplete="off" aria-label="Text to place">
+      <input id="ed-text" type="text" maxlength="80" placeholder="Type text, drag the photo, tap to place" autocomplete="off" aria-label="Text to place">
     </div>
     <div class="erow">
       <button id="ed-draw" aria-pressed="true">Draw</button>
