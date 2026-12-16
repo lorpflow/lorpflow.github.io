@@ -9,7 +9,8 @@
 // named by its `marker` property (symbols/xxx.webp, in the LORPflow folder), at every zoom. Other jobs in jobs.geojson are drawn as before but only from zoom 13.
 //   survey marks: a `wfs` layer with  "join": { url, typeName, key? }  is merged with a second WFS layer on a shared field (marks.key, default geodetic_code): one point per mark, not two.
 //     "marks" (optional) names the fields: heightField (normal_orthometric_height), systemField (coordinate_system), conditionField (mark_condition), key, nzvd / avd (the coordinate system names),
-//     gone (the conditions drawn as a red cross: Destroyed, Searched For and Not Found). A mark with a New Zealand Vertical Datum 2016 height gets "10.302 NZVD" above its point; a mark that has an
+//     gone (the conditions drawn as a red cross: Destroyed, Searched For and Not Found). Zoom: the layer's `minzoom` is where ALL marks are loaded; from `join.minzoom` (default 15) up to that, only marks that have a height are
+//     loaded (the heights layer alone, one request); tapping one then fetches that mark's own record from the marks layer, so the panel shows the same details as for any other mark. A mark with a New Zealand Vertical Datum 2016 height gets "10.302 NZVD" above its point; a mark that has an
 //     Auckland Vertical Datum 1946 height gets that height converted to NZVD2016 (minus LINZ's offset grid, avd.js) below its point as "10.278 Calc". Auckland 1946 heights themselves are never shown.
 //   a layer's  tileMaxzoom  the deepest zoom its tiles exist at (default 19 for tiled layers; the basemap's `maxzoom` defaults to 22): deeper than that the tiles are stretched (overzoom)
 // layer types: geojson-dropbox | geojson | wfs | arcgis-features | arcgis-dynamic | arcgis-tiles | arcgis-image | raster-tiles
@@ -50,7 +51,7 @@ export function _hits(feats, info) {
     seen.add(key);
     const lab = it.def.label && (typeof it.def.label === 'string' ? it.def.label : it.def.label.field);
     const val = lab && f.properties && f.properties[lab] != null && f.properties[lab] !== '' ? String(f.properties[lab]) : '';
-    out.push({ name: it.def.name || it.def.id, value: val, props: f.properties || {}, fields: it.def.popupFields, geometry: f.geometry, rank: GEOM_RANK[f.geometry?.type] ?? 2 });
+    out.push({ name: it.def.name || it.def.id, value: val, props: f.properties || {}, fields: it.def.popupFields, geometry: f.geometry, rank: GEOM_RANK[f.geometry?.type] ?? 2, def: it.def });
   }
   out.sort((a, b) => a.rank - b.rank); // stable: keeps the map's own top-to-bottom order within a kind
   return _tabNames(out);
@@ -173,12 +174,12 @@ const mm = h => h.toFixed(3);
 export function _mergeMarks(base, joined, opt = {}) {
   const o = Object.assign({}, MARK_FIELDS, opt), entries = new Map();
   let anon = 0;
-  const entry = (f, code) => { const k = code == null || code === '' ? 'anon' + anon++ : String(code); let e = entries.get(k); if (!e) { e = { f, nzvd: null, avd: null, hasAvd: false, condition: '' }; entries.set(k, e); } return e; };
-  for (const f of base?.features || []) { const e = entry(f, f?.properties?.[o.key]); if (!e.condition) e.condition = f.properties?.[o.conditionField] || ''; }
+  const entry = (f, code, lite) => { const k = code == null || code === '' ? 'anon' + anon++ : String(code); let e = entries.get(k); if (!e) { e = { f, lite, nzvd: null, avd: null, hasAvd: false, condition: '' }; entries.set(k, e); } return e; }; // lite: the mark is known only from its heights record
+  for (const f of base?.features || []) { const e = entry(f, f?.properties?.[o.key], false); if (!e.condition) e.condition = f.properties?.[o.conditionField] || ''; }
   for (const f of joined?.features || []) {
     const p = f?.properties || {}, code = p[o.key];
     if (code == null || code === '') continue;
-    const e = entry(f, code), sys = norm(p[o.systemField]), h = p[o.heightField] == null || p[o.heightField] === '' ? NaN : Number(p[o.heightField]); // (a null height is no height, not 0)
+    const e = entry(f, code, true), sys = norm(p[o.systemField]), h = p[o.heightField] == null || p[o.heightField] === '' ? NaN : Number(p[o.heightField]); // (a null height is no height, not 0)
     if (sys === norm(o.nzvd) && e.nzvd == null && Number.isFinite(h)) e.nzvd = h;
     if (sys === norm(o.avd)) { e.hasAvd = true; if (e.avd == null && Number.isFinite(h)) e.avd = h; }
     if (!e.condition) e.condition = p[o.conditionField] || '';
@@ -186,6 +187,7 @@ export function _mergeMarks(base, joined, opt = {}) {
   const gone = new Set((o.gone || []).map(norm)), features = [];
   for (const e of entries.values()) {
     const props = Object.assign({}, e.f.properties), c = _centre(e.f.geometry);
+    if (e.lite) { delete props[o.heightField]; delete props[o.systemField]; props._lite = true; } // only the heights record is known: no raw height or datum shown; tapping fetches the mark's own record (_fullMark)
     if (e.nzvd != null) { props.nzvd_height = e.nzvd; props._above = `${mm(e.nzvd)} NZVD`; }
     const calc = e.avd != null && c ? nzvdFromAvd1946(e.avd, c[0], c[1]) : null; // Auckland 1946 height -> NZVD2016 (the AVD figure itself is never shown)
     if (calc != null) { props.nzvd_height_calc = calc; props._below = `${mm(calc)} Calc`; }
@@ -193,6 +195,30 @@ export function _mergeMarks(base, joined, opt = {}) {
     features.push(Object.assign({}, e.f, { properties: props }));
   }
   return { type: 'FeatureCollection', features };
+}
+
+/** Which part of a survey-marks layer to load at this zoom: 'full' (every mark: marks layer + heights layer), 'heights' (only marks that have a height: the heights layer alone) or '' (nothing).
+ *  d.minzoom (default 13) is where every mark loads; d.join.minzoom (default 15) is where the marks with heights start. */
+export function _markPhase(zoom, d) {
+  const full = d?.minzoom ?? 13, heights = d?.join ? (d.join.minzoom ?? 15) : null;
+  return zoom >= full ? 'full' : heights != null && zoom >= heights ? 'heights' : '';
+}
+/** WFS request for one mark's own record in the marks layer, by its code. */
+export function _markUrl(d, code, key = MARK_FIELDS.key) {
+  const u = new URL(d.url, location.href), p = u.searchParams, v = String(d.version || '2.0.0'), v1 = v.startsWith('1.');
+  const name = d.typeName || p.get('typeNames') || p.get('typeName');
+  if (!name) throw new Error('no WFS layer name');
+  ['typeName', 'typeNames', 'bbox', 'count', 'maxFeatures', 'outputFormat', 'srsName', 'version', 'request', 'service', 'cql_filter'].forEach(k => { p.delete(k); p.delete(k.toUpperCase()); });
+  p.set('service', 'WFS'); p.set('version', v); p.set('request', 'GetFeature'); p.set(v1 ? 'typeName' : 'typeNames', name);
+  p.set('outputFormat', d.outputFormat || 'application/json'); p.set('srsName', 'EPSG:3857'); p.set('cql_filter', `${key}='${String(code).replace(/'/g, "''")}'`);
+  p.set(v1 ? 'maxFeatures' : 'count', 5);
+  return u;
+}
+/** A mark known only from its heights record, with the mark's own record from the marks layer: the same attributes as a mark loaded with both (the computed _above / _below / heights stay). */
+export function _fullMark(lite, full) {
+  const keep = {};
+  for (const [k, v] of Object.entries(lite || {})) if ((k.startsWith('_') && k !== '_lite') || k.startsWith('nzvd_height')) keep[k] = v;
+  return Object.assign({}, full?.properties || {}, keep);
 }
 
 // ---------- style from layers.json (pure: no browser needed, so it can be tested) ----------
@@ -210,7 +236,8 @@ export function _buildStyle(cfg, fileTexts, saved, me, sel) {
     (g.layers || []).forEach(d => {
       if (!d || !d.id || !d.type) return;
       const src = 'src:' + d.id, ids = [], url = resolve(d.url, keys), tok = d.token ? encodeURIComponent(resolve(d.token, keys)) : '';
-      const jobsLayer = isJobsLayer(d), minz = d.minzoom ?? (jobsLayer ? JOBS_MINZOOM : undefined);
+      const jobsLayer = isJobsLayer(d), hmin = d.type === 'wfs' && d.join ? (d.join.minzoom ?? 15) : null,
+        minz = hmin != null ? Math.min(d.minzoom ?? JOBS_MINZOOM, hmin) : d.minzoom ?? (jobsLayer ? JOBS_MINZOOM : undefined); // survey marks: the lower of 'every mark' and 'marks with heights'
       const zoom = o => Object.assign(o, minz != null ? { minzoom: minz } : {}, d.maxzoom != null ? { maxzoom: d.maxzoom } : {});
       const add = l => { overlay.push(l); ids.push(l.id); };
       const raster = (tiles, tileSize, tiled) => {
@@ -246,15 +273,16 @@ export function _buildStyle(cfg, fileTexts, saved, me, sel) {
             labels[d.id] = lab;
             const img = ['concat', 'lbl:', d.id, ':', ['to-string', ['get', lab.field]]];
             const lz = o => (lab.minzoom != null ? Object.assign(o, { minzoom: Math.max(lab.minzoom, o.minzoom ?? 0) }) : o); // the label's own zoom, but never earlier than its layer's
+            const hz = o => (lab.minzoom != null ? Object.assign(o, { minzoom: Math.max(Math.min(lab.minzoom, hmin ?? lab.minzoom), o.minzoom ?? 0) }) : o); // height labels: from the heights zoom, not the name's (never earlier than the layer's)
             add(lz(zoom({ id: d.id + ':label-pt', type: 'symbol', source: src, filter: ['all', ['has', lab.field], isPoint],
               layout: { visibility: vis, 'icon-image': img, 'icon-anchor': 'left', 'icon-offset': [(st.radius || 5) + 3, 0], 'icon-padding': 2 } })));
             add(lz(zoom({ id: d.id + ':label', type: 'symbol', source: src, filter: ['all', ['has', lab.field], notPoint],
               layout: { visibility: vis, 'icon-image': img, 'icon-anchor': 'center', 'icon-padding': 2 } })));
             if (marks) { // heights: the NZVD2016 height above the point, the NZVD2016 height calculated from Auckland 1946 below it (the name stays beside it)
               const r = (st.radius || 5) + 3, h = f => ['concat', 'lbl:', d.id, ':', ['to-string', ['get', f]]];
-              add(lz(zoom({ id: d.id + ':label-above', type: 'symbol', source: src, filter: ['all', ['has', '_above'], isPoint],
+              add(hz(zoom({ id: d.id + ':label-above', type: 'symbol', source: src, filter: ['all', ['has', '_above'], isPoint],
                 layout: { visibility: vis, 'icon-image': h('_above'), 'icon-anchor': 'bottom', 'icon-offset': [0, -r], 'icon-padding': 2 } })));
-              add(lz(zoom({ id: d.id + ':label-below', type: 'symbol', source: src, filter: ['all', ['has', '_below'], isPoint],
+              add(hz(zoom({ id: d.id + ':label-below', type: 'symbol', source: src, filter: ['all', ['has', '_below'], isPoint],
                 layout: { visibility: vis, 'icon-image': h('_below'), 'icon-anchor': 'top', 'icon-offset': [0, r], 'icon-padding': 2 } })));
             }
           }
@@ -327,11 +355,11 @@ function setNote(name, text) { if (text) notes.set(name, text); else notes.delet
 function renderNote() { const n = $('map-note'); if (n) n.textContent = [locText, ...[...notes].map(([k, v]) => `${k}: ${v}`)].filter(Boolean).slice(0, 3).join(' · '); }
 
 async function refresh(item) {
-  const d = item.def, name = d.name || d.id, minz = d.minzoom ?? (d.type === 'wfs' ? 13 : 12);
+  const d = item.def, name = d.name || d.id, minz = d.minzoom ?? (d.type === 'wfs' ? 13 : 12), phase = d.join ? _markPhase(map.getZoom(), d) : map.getZoom() >= minz ? 'full' : '';
   if (ctl.has(d.id)) ctl.get(d.id).abort();
   const grp = (config.groups || []).find(g => g.id === item.group);
   if (!grp || !isOn(grp, groupsOn())) { setNote(name, ''); return; }
-  if (map.getZoom() < minz) { setNote(name, ''); return; } // too far out for this layer: nothing is fetched, and nothing is said
+  if (!phase) { setNote(name, ''); return; } // too far out for this layer: nothing is fetched, and nothing is said
   const c = new AbortController(); ctl.set(d.id, c);
   try {
     const bounds = map.getBounds().toArray();
@@ -345,6 +373,9 @@ async function refresh(item) {
     if (!d.join) { map.getSource(item.src)?.setData(await get(d)); setNote(name, ''); return; }
     // survey marks: the marks and their heights are two layers; one point per mark
     const jd = Object.assign({}, d.join, { type: 'wfs', version: d.join.version ?? d.version, maxFeatures: d.join.maxFeatures ?? d.maxFeatures });
+    if (phase === 'heights') { // between the two zooms: only marks that have a height, from the heights layer alone (the rest of a mark is fetched when it is tapped)
+      map.getSource(item.src)?.setData(_mergeMarks(null, await get(jd), d.marks)); setNote(name, ''); return;
+    }
     let heightsFailed = '';
     const [data, heights] = await Promise.all([get(d), get(jd).catch(e => { if (e.name === 'AbortError') throw e; heightsFailed = e.message; return null; })]);
     map.getSource(item.src)?.setData(_mergeMarks(data, heights, d.marks));
@@ -493,6 +524,25 @@ export function map_job_notes(job, state, text) {
   if (!jobNotes.has(job)) return;
   jobNotes.set(job, { state, text });
   renderJob();
+}
+// A mark loaded from the heights layer alone (zoomed out): its own record is fetched when it is tapped, so the panel shows what it shows for any other mark.
+const fullMarks = new Map();
+async function completeMark(h) {
+  if (!h?.props?._lite || !h.def?.join) return;
+  const code = h.props[h.def.marks?.key ?? MARK_FIELDS.key]; if (code == null || code === '') return;
+  const redraw = () => { if (hits.includes(h) && hits[hitIdx] === h) renderPanel(); };
+  const apply = full => { h.props = _fullMark(h.props, full); delete h.note; redraw(); };
+  if (fullMarks.has(code)) return apply(fullMarks.get(code));
+  h.note = 'Loading the mark details…'; redraw();
+  try {
+    const r = await fetch(_markUrl(h.def, code, h.def.marks?.key));
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const data = await r.json().catch(() => { throw new Error('not GeoJSON'); });
+    if (!Array.isArray(data.features)) throw new Error(data.error?.message || 'not GeoJSON');
+    const f = data.features.find(x => String(x?.properties?.[h.def.marks?.key ?? MARK_FIELDS.key]) === String(code)) || null;
+    if (f) fullMarks.set(code, f); // (a mark not in the marks layer keeps the details it has)
+    apply(f);
+  } catch (e) { h.note = 'Could not load the rest of the details: ' + e.message; redraw(); }
 }
 function selectHit(i) {
   hitIdx = Math.max(0, Math.min(hits.length - 1, i));
@@ -694,10 +744,14 @@ export function map_shown() {
   if (!map) {
     built = _buildStyle(config, files, groupsOn(), meFC, selFC);
     // No zoom buttons and no rotation: pinch / double-tap / scroll to zoom, drag to pan, north always up.
-    map = new ml.Map({ container: box, style: built.style, center: [173, -41], zoom: 4.5, attributionControl: false,
-      dragRotate: false, pitchWithRotate: false, touchPitch: false, maxZoom: 22, fadeDuration: 0 });
+    try {
+      map = new ml.Map({ container: box, style: built.style, center: [173, -41], zoom: 4.5, attributionControl: false,
+        dragRotate: false, pitchWithRotate: false, touchPitch: false, maxZoom: 22, fadeDuration: 0 });
+    } catch (e) { // MapLibre 6 needs WebGL2 and throws when the phone or browser has none
+      map = null; built = null; box.textContent = 'The map needs WebGL2, which this browser does not provide (' + (e?.message || e) + ').'; return;
+    }
     map.touchZoomRotate.disableRotation();
-    map.on('styleimagemissing', e => { if (!map.hasImage(e.id)) { const im = labelImage(e.id) || crossImage(e.id); if (im) map.addImage(e.id, im.data, { pixelRatio: im.pixelRatio }); } });
+    map.setMissingStyleImageResolver(id => { if (!map.hasImage(id)) { const im = labelImage(id) || crossImage(id); if (im) map.addImage(id, im.data, { pixelRatio: im.pixelRatio }); } }); // (v6: the styleimagemissing event only notifies)
     map.on('error', e => {
       const it = (built?.info || []).find(i => i.src === e.sourceId);
       if (!it) return;
@@ -711,7 +765,7 @@ export function map_shown() {
     map.on('click', e => {
       const ids = (built?.info || []).filter(i => i.def.popup !== false).flatMap(i => i.ids).filter(id => !id.endsWith(':raster') && map.getLayer(id));
       const list = ids.length ? _hits(map.queryRenderedFeatures([[e.point.x - 10, e.point.y - 10], [e.point.x + 10, e.point.y + 10]], { layers: ids }), built.info) : [];
-      if (list.length) openPanel(list, e.point); else closePanel(); // tapping empty map dismisses the panel
+      if (list.length) { openPanel(list, e.point); list.forEach(completeMark); } else closePanel(); // tapping empty map dismisses the panel
     });
     $('map-locate').addEventListener('click', () => locate(true));
     wirePanel();

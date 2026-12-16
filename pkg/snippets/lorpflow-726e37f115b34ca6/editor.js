@@ -1,5 +1,6 @@
 // Photo markup editor: draw with a finger, place typed text, then flatten everything into a JPEG File.
-// Text tool: dragging the picture moves it (any direction) so the part you want can be brought above the phone's keyboard; a tap (no drag) places the typed text there.
+// Text tool: dragging the picture moves it so the part you want can be brought above the phone's keyboard; a tap (no drag) places the typed text there.
+// It can only move along an axis where it overflows the part of the screen it is seen in (the photo area minus the keyboard); with the keyboard closed it all fits, so it sits in place again.
 // Resolves with the File, or null if the user cancels. Driven by the #editor markup in index.html.
 // `north` (optional) comes from compass.js: {ok:true, arrowDeg} draws a north arrow top right (arrowDeg = clockwise turn from the picture's
 // "up" to north); {ok:false, reason} draws nothing and shows the reason on a bar, so a missing arrow is never a surprise.
@@ -64,10 +65,28 @@ export async function annotate(file, north = null) {
     const swatches = [...ed.querySelectorAll('.sw')], sizes = [...ed.querySelectorAll('.sz')];
 
     const showPan = () => { cv.style.transform = panX || panY ? `translate(${panX}px, ${panY}px)` : ''; };
+    const vv = globalThis.visualViewport; // the part of the page the phone is showing (the keyboard shrinks it)
+    const clamp = (v, [lo, hi]) => Math.max(lo, Math.min(hi, v));
+    /** How far the picture may be moved on each axis: only as far as it overflows what can be seen, so the visible area stays covered. Fits on an axis: no range (0). */
+    const panRange = () => {
+      const r = cv.getBoundingClientRect(), box = (cv.parentElement || cv).getBoundingClientRect();
+      const L = r.left - panX, T = r.top - panY; // where the picture sits with no pan
+      let a = box.left, b = box.top, c = box.left + box.width, d = box.top + box.height;
+      if (vv) { a = Math.max(a, vv.offsetLeft); b = Math.max(b, vv.offsetTop); c = Math.min(c, vv.offsetLeft + vv.width); d = Math.min(d, vv.offsetTop + vv.height); }
+      const axis = (p0, size, lo, hi) => (size <= hi - lo + 0.5 ? [0, 0] : [hi - (p0 + size), lo - p0]);
+      return { x: axis(L, r.width, a, c), y: axis(T, r.height, b, d) };
+    };
+    const fitPan = () => { // (ignored once the editor is closed)
+      if (ac.signal.aborted) return;
+      // the keyboard came or went, or the phone was turned: keep the picture inside its range (back in place when it all fits again)
+      if (tool !== 'text') panX = panY = 0; else { const g = panRange(); panX = clamp(panX, g.x); panY = clamp(panY, g.y); }
+      showPan();
+    };
     const setTool = t => {
       tool = t; drag = null;
       if (t !== 'text') { panX = panY = 0; showPan(); } // drawing always starts with the picture back in place
       cv.style.cursor = t === 'text' ? 'grab' : '';
+      if (t === 'text') setTimeout(fitPan, 350); // (the keyboard is on its way up)
       $('ed-draw').setAttribute('aria-pressed', t === 'draw');
       $('ed-type').setAttribute('aria-pressed', t === 'text');
       $('ed-text-row').hidden = t !== 'text';
@@ -103,9 +122,8 @@ export async function annotate(file, north = null) {
         const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
         if (!drag.moved && Math.hypot(dx, dy) < DRAG_PX) return; // a wobbling tap is still a tap
         drag.moved = true;
-        const r = cv.getBoundingClientRect(); // (moving the picture does not change its size)
-        panX = Math.max(-r.width * 0.9, Math.min(r.width * 0.9, drag.px + dx));
-        panY = Math.max(-r.height * 0.9, Math.min(r.height * 0.9, drag.py + dy));
+        const g = panRange();
+        panX = clamp(drag.px + dx, g.x); panY = clamp(drag.py + dy, g.y);
         showPan();
       } else if (cur) { cur.p.push(pt(e)); segment(cur); }
     });
@@ -121,6 +139,9 @@ export async function annotate(file, north = null) {
     on($('ed-draw'), 'click', () => setTool('draw'));
     on($('ed-type'), 'click', () => setTool('text'));
     on(input, 'keydown', e => { if (e.key === 'Enter') input.blur(); });
+    if (vv) { on(vv, 'resize', fitPan); on(vv, 'scroll', fitPan); }
+    if (globalThis.addEventListener) on(globalThis, 'resize', fitPan);
+    on(input, 'blur', () => setTimeout(fitPan, 300)); // (keyboard closing: the viewport events usually say so first)
     on($('ed-undo'), 'click', () => { items.pop(); redraw(); });
     on($('ed-cancel'), 'click', () => finish(null));
     on($('ed-done'), 'click', () => { redraw(); cv.toBlob(b => finish(b

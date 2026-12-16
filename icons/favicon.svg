@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="50 2 1054 1054">
+  <style>@media (prefers-color-scheme:dark){.t{fill:#3dbdb6}}</style><!-- the teal lightens on a dark browser tab -->
+  <!-- grey arrow with S-bend -->
+  <path fill="#8f959b" d="M70 711C70 871 199 1000 359 1000S649 871 649 711V720C649 667 692 624 745 624H851V690L1025 548L851 406V474H732C603 474 499 579 499 709C499 786 436 848 359 848C282 848 220 786 220 709L70 711Z"/>
+  <!-- teal U -->
+  <path class="t" fill="#005e5d" d="M70 122H220V709C220 786 282 848 359 848C404 848 444 827 469 795C440 846 375 881 298 880C190 878 96 812 70 712Z"/>
+  <!-- teal arrow -->
+  <path class="t" fill="#005e5d" d="M498 573V382C498 238 615 122 759 122H912V56L1084 197L912 338V272H759C698 272 649 321 649 382V451C587 473 534 517 498 573Z"/>
+</svg>
