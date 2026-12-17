@@ -4,7 +4,7 @@
 // deploy is a new service worker; it fetches ONLY the files whose fingerprint changed (the others are copied from the old cache), checks each
 // download against its fingerprint, and waits. The page offers "Update" (pwa.js); the old version keeps running until then, so nothing changes under
 // a form that is half filled in. Dropbox, map tiles and other sites are never cached here (the synced Dropbox files live in the encrypted vault).
-const VERSION = '131ab567a856a166';
+const VERSION = '4fee335ca319401f';
 const FILES = {
   "icons/apple-touch-icon.png": "1cd711ea7ff14262",
   "icons/favicon-32.png": "fa9f71dc17a7a279",
@@ -14,8 +14,8 @@ const FILES = {
   "icons/maskable-512.png": "b6afadfa4f5d9ce8",
   "index.html": "d51001073c9a1e45",
   "manifest.webmanifest": "4725c7464e3964ec",
-  "pkg/lorpflow.js": "8960d50bca097507",
-  "pkg/lorpflow_bg.wasm": "9183c5a4689cf94c",
+  "pkg/lorpflow.js": "aa21d8fa42dbd3a6",
+  "pkg/lorpflow_bg.wasm": "332a865698aff104",
   "pkg/snippets/lorpflow-726e37f115b34ca6/avd.js": "dd4b332684108f04",
   "pkg/snippets/lorpflow-726e37f115b34ca6/compass.js": "25ca930c0c41594f",
   "pkg/snippets/lorpflow-726e37f115b34ca6/editor.js": "aede210f167ecca0",
