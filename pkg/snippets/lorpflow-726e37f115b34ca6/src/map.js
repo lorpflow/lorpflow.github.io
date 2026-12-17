@@ -221,6 +221,21 @@ export function _fullMark(lite, full) {
   return Object.assign({}, full?.properties || {}, keep);
 }
 
+/** WFS answers stop at the requested count (default 1000): a full answer is almost certainly cut off part-way. */
+export function _capped(fc, max = 1000) { return (fc?.features?.length ?? 0) >= max; }
+/** What the survey marks layer shows from what was fetched. phase 'heights': the marks that have a height (`data` unused). phase 'full': every mark, unless the marks answer was cut off at the
+ *  limit (too many in view): then the horizontal-only marks are dropped and only the marks with a height (the heights layer) are shown, with a note. `heights` null = that request failed (`failed` says why). */
+export function _markView(phase, data, heights, d, failed = '') {
+  const cap = d.maxFeatures ?? 1000, hcap = d.join?.maxFeatures ?? cap, none = { type: 'FeatureCollection', features: [] };
+  const more = _capped(heights, hcap) ? ` Only the first ${heights.features.length} of those are shown.` : '';
+  if (phase === 'heights') return { fc: _mergeMarks(null, heights, d.marks), note: more ? 'Zoom in to see more marks with heights.' + more : '' };
+  if (_capped(data, cap)) {
+    if (!heights) return { fc: none, note: 'Too many marks here, and the heights failed to load' + (failed ? ': ' + failed : '') + '. Zoom in.' };
+    return { fc: _mergeMarks(null, heights, d.marks), note: 'Too many marks here, so only marks with a height are shown. Zoom in for all.' + more };
+  }
+  return { fc: _mergeMarks(data, heights, d.marks), note: failed ? 'heights failed: ' + failed : '' };
+}
+
 // ---------- style from layers.json (pure: no browser needed, so it can be tested) ----------
 export function _buildStyle(cfg, fileTexts, saved, me, sel) {
   const keys = cfg?.keys || {}, sources = {}, layers = [], overlay = [], info = [], labels = {};
@@ -374,12 +389,12 @@ async function refresh(item) {
     // survey marks: the marks and their heights are two layers; one point per mark
     const jd = Object.assign({}, d.join, { type: 'wfs', version: d.join.version ?? d.version, maxFeatures: d.join.maxFeatures ?? d.maxFeatures });
     if (phase === 'heights') { // between the two zooms: only marks that have a height, from the heights layer alone (the rest of a mark is fetched when it is tapped)
-      map.getSource(item.src)?.setData(_mergeMarks(null, await get(jd), d.marks)); setNote(name, ''); return;
+      const v = _markView('heights', null, await get(jd), d); map.getSource(item.src)?.setData(v.fc); setNote(name, v.note); return;
     }
     let heightsFailed = '';
     const [data, heights] = await Promise.all([get(d), get(jd).catch(e => { if (e.name === 'AbortError') throw e; heightsFailed = e.message; return null; })]);
-    map.getSource(item.src)?.setData(_mergeMarks(data, heights, d.marks));
-    setNote(name, heightsFailed ? 'heights failed: ' + heightsFailed : '');
+    const v = _markView('full', data, heights, d, heightsFailed); // (when the marks answer hit the limit: only the marks with a height)
+    map.getSource(item.src)?.setData(v.fc); setNote(name, v.note);
   } catch (e) {
     if (e.name !== 'AbortError') setNote(name, 'failed: ' + e.message + (/fetch|network/i.test(e.message) ? ' (server may not allow browser access)' : ''));
   }
