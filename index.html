@@ -41,7 +41,7 @@ button.link{border:0;background:none;color:var(--mut);text-decoration:underline;
 #queue li{display:flex;justify-content:space-between;gap:1rem;padding:.6rem 0;border-bottom:1px solid var(--line)}
 #queue span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #queue em{font-style:normal;color:var(--mut);flex:none}
-#queue em.ok{color:var(--ok)}#queue em.err{color:var(--err)}
+#queue em.ok{color:var(--ok)}#queue em.err{color:var(--err)}#queue em.wait{color:var(--acc)}
 .phone{margin-top:2rem;padding-top:1.25rem;border-top:1px solid var(--line)}
 #qr{background:#fff;padding:.75rem;border-radius:.75rem;width:min(18rem,100%);margin:1rem 0 .5rem}
 #qr svg{display:block;width:100%;height:auto}
@@ -242,7 +242,7 @@ details.qerr summary{cursor:pointer}
   </section>
 
   <section id="app" hidden>
-    <div id="tab-sched" hidden>
+    <div id="tab-sched">
       <p id="sched-empty" class="hint" hidden></p>
       <div id="sched-bar" class="sched-bar" hidden>
         <div id="sched-tabs" role="tablist" aria-label="Weeks"></div>
@@ -250,7 +250,7 @@ details.qerr summary{cursor:pointer}
       <div id="sched-view" role="tabpanel" aria-label="Schedule" tabindex="0" hidden></div>
       <p id="sched-foot" class="sched-foot" hidden></p>
     </div>
-    <div id="tab-photos">
+    <div id="tab-photos" hidden>
     <label class="pick" for="photo-job">Job <select id="photo-job"><option value="">No jobs yet</option></select></label>
     <p id="photo-job-note" class="hint" hidden></p>
     <label id="drop" for="file"><strong>Choose photos or videos</strong></label>
@@ -299,8 +299,8 @@ details.qerr summary{cursor:pointer}
       <div id="map-panel-body" role="tabpanel" tabindex="0"></div>
     </section>
     <nav id="bottom" aria-label="Main">
-      <button id="nav-sched"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4M8 14h2M12 14h2M16 14h.01M8 17h2M12 17h2"/></svg><span>Schedule</span></button>
-      <button id="nav-photos" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-2h6l2 2h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg><span>Photos</span></button>
+      <button id="nav-sched" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4M8 14h2M12 14h2M16 14h.01M8 17h2M12 17h2"/></svg><span>Schedule</span></button>
+      <button id="nav-photos"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-2h6l2 2h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg><span>Photos</span></button>
       <button id="nav-form"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4h6v3H9zM8.5 12.5l1.5 1.5 3-3M8.5 17.5h7"/></svg><span>Forms</span></button>
       <button id="nav-maps"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6.5-6-6.5-11a6.5 6.5 0 0 1 13 0c0 5-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.5"/></svg><span>Maps</span></button>
       <button id="nav-settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg><span>Settings</span></button>

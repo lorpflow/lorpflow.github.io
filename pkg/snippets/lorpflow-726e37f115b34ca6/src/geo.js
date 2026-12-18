@@ -1,5 +1,5 @@
 // One shared LIVE position for the whole app: the map dot, the stamp on every photo/video, form "record my location", the compass (true north).
-// A single watchPosition runs while the app is on screen (it is stopped when the page is hidden, to save battery, and restarted on return).
+// A single watchPosition runs while the app is on screen (it is stopped when the page is hidden, minimised or closed, so nothing keeps running in the background, and restarted on return).
 // Everything else asks for `geo_current`, which answers from the live fix when it is fresh and otherwise takes a new reading.
 // Events on window: 'geo-fix' (detail {lat, lon, alt, acc, t}) on every update, 'geo-lost' (detail {message}) when permission is refused.
 let watchId = null, wanted = false, last = null;
@@ -21,12 +21,19 @@ function stopWatch() { if (watchId != null && hasGeo()) navigator.geolocation.cl
 /** Starts the live position (safe to call again and again). */
 export function geo_start() {
   wanted = true;
+  if (typeof document !== 'undefined' && document.hidden) return; // away from the screen: it is started again when the app comes back
   if (watchId != null || !hasGeo() || typeof navigator.geolocation.watchPosition !== 'function') return;
   watchId = navigator.geolocation.watchPosition(onPos, onErr, { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 });
 }
 export function geo_stop() { wanted = false; stopWatch(); }
 if (typeof document !== 'undefined' && document.addEventListener) {
   document.addEventListener('visibilitychange', () => { if (document.hidden) stopWatch(); else if (wanted) geo_start(); });
+  // iPhones do not always send visibilitychange when the app is swiped away, so every other way of leaving is covered too
+  if (typeof window !== 'undefined' && window.addEventListener) {
+    window.addEventListener('pagehide', stopWatch);
+    window.addEventListener('pageshow', () => { if (!document.hidden && wanted) geo_start(); });
+  }
+  document.addEventListener('freeze', stopWatch);
 }
 
 /** The latest live fix, or null. */

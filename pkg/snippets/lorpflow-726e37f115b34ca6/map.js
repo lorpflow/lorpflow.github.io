@@ -9,7 +9,7 @@
 // named by its `marker` property (symbols/xxx.webp, in the LORPflow folder), at every zoom. Other jobs in jobs.geojson are drawn as before but only from zoom 13.
 //   survey marks: a `wfs` layer with  "join": { url, typeName, key? }  is merged with a second WFS layer on a shared field (marks.key, default geodetic_code): one point per mark, not two.
 //     "marks" (optional) names the fields: heightField (normal_orthometric_height), systemField (coordinate_system), conditionField (mark_condition), key, nzvd / avd (the coordinate system names),
-//     gone (the conditions drawn as a red cross: Destroyed, Searched For and Not Found). Zoom: the layer's `minzoom` is where ALL marks are loaded; from `join.minzoom` (default 15) up to that, only marks that have a height are
+//     gone (the conditions drawn as a red cross: Destroyed, Searched For and Not Found). Drawing order, bottom to top: gone marks (red crosses), ordinary marks (dots), marks with a height (green upside-down triangles; `style.heightColor` changes the green), then the labels. Zoom: the layer's `minzoom` is where ALL marks are loaded; from `join.minzoom` (default 15) up to that, only marks that have a height are
 //     loaded (the heights layer alone, one request); tapping one then fetches that mark's own record from the marks layer, so the panel shows the same details as for any other mark. A mark with a New Zealand Vertical Datum 2016 height gets "10.302 NZVD" above its point; a mark that has an
 //     Auckland Vertical Datum 1946 height gets that height converted to NZVD2016 (minus LINZ's offset grid, avd.js) below its point as "10.278 Calc". Auckland 1946 heights themselves are never shown.
 //   a layer's  tileMaxzoom  the deepest zoom its tiles exist at (default 19 for tiled layers; the basemap's `maxzoom` defaults to 22): deeper than that the tiles are stretched (overzoom)
@@ -191,6 +191,7 @@ export function _mergeMarks(base, joined, opt = {}) {
     if (e.nzvd != null) { props.nzvd_height = e.nzvd; props._above = `${mm(e.nzvd)} NZVD`; }
     const calc = e.avd != null && c ? nzvdFromAvd1946(e.avd, c[0], c[1]) : null; // Auckland 1946 height -> NZVD2016 (the AVD figure itself is never shown)
     if (calc != null) { props.nzvd_height_calc = calc; props._below = `${mm(calc)} Calc`; }
+    if (e.nzvd != null || e.avd != null) props._height = true; // has a height (NZVD2016 or Auckland 1946), shown or not: drawn as a green triangle
     if (gone.has(norm(e.condition))) props._gone = true;
     features.push(Object.assign({}, e.f, { properties: props }));
   }
@@ -279,10 +280,15 @@ export function _buildStyle(cfg, fileTexts, saved, me, sel) {
             paint: { 'fill-color': st.fill || st.color, 'fill-opacity': st.fillOpacity } }));
           add(zoom({ id: d.id + ':line', type: 'line', source: src, filter: notPoint, layout: { visibility: vis, 'line-cap': 'round', 'line-join': 'round' },
             paint: Object.assign({ 'line-color': st.color, 'line-width': st.width, 'line-opacity': st.opacity }, st.dash ? { 'line-dasharray': st.dash } : {}) }));
-          add(zoom({ id: d.id + ':circle', type: 'circle', source: src, filter: marks ? ['all', isPoint, notGone] : isPoint, layout: { visibility: vis },
-            paint: { 'circle-radius': st.radius, 'circle-color': st.fill || st.color, 'circle-stroke-color': st.stroke || '#ffffff', 'circle-stroke-width': st.strokeWidth ?? 1.5, 'circle-opacity': st.opacity } }));
-          if (marks) add(zoom({ id: d.id + ':gone', type: 'symbol', source: src, filter: ['all', isPoint, ['to-boolean', ['get', '_gone']]], // destroyed or not found: a red cross instead of the dot
+          const hasHeight = ['to-boolean', ['get', '_height']];
+          // Survey marks are drawn bottom to top: destroyed / not found (a red cross), then the ordinary marks (dots), then marks with a height (green upside-down
+          // triangles), so a gone mark never covers one that can still be used. Labels come after all of them.
+          if (marks) add(zoom({ id: d.id + ':gone', type: 'symbol', source: src, filter: ['all', isPoint, ['to-boolean', ['get', '_gone']]],
             layout: { visibility: vis, 'icon-image': 'cross:' + (st.goneColor || '#ff3b30'), 'icon-allow-overlap': true, 'icon-ignore-placement': true } }));
+          add(zoom({ id: d.id + ':circle', type: 'circle', source: src, filter: marks ? ['all', isPoint, notGone, ['!', hasHeight]] : isPoint, layout: { visibility: vis },
+            paint: { 'circle-radius': st.radius, 'circle-color': st.fill || st.color, 'circle-stroke-color': st.stroke || '#ffffff', 'circle-stroke-width': st.strokeWidth ?? 1.5, 'circle-opacity': st.opacity } }));
+          if (marks) add(zoom({ id: d.id + ':height', type: 'symbol', source: src, filter: ['all', isPoint, notGone, hasHeight],
+            layout: { visibility: vis, 'icon-image': 'tri:' + (st.heightColor || '#2fb24c'), 'icon-allow-overlap': true, 'icon-ignore-placement': true } }));
           if (d.label) {
             const lab = typeof d.label === 'string' ? { field: d.label } : d.label;
             labels[d.id] = lab;
@@ -428,6 +434,18 @@ function crossImage(id) {
   const dpr = Math.min(window.devicePixelRatio || 1, 3), size = 22 * dpr, c = document.createElement('canvas'), g = c.getContext('2d'), a = size * 0.2, b = size * 0.8;
   c.width = size; c.height = size; g.lineCap = 'round';
   for (const [w, col] of [[5.5 * dpr, '#ffffff'], [3 * dpr, m[1]]]) { g.lineWidth = w; g.strokeStyle = col; g.beginPath(); g.moveTo(a, a); g.lineTo(b, b); g.moveTo(b, a); g.lineTo(a, b); g.stroke(); }
+  return { data: g.getImageData(0, 0, size, size), pixelRatio: dpr };
+}
+
+/** The green upside-down triangle for marks with a height: `tri:#2fb24c`. A white outline keeps it visible on any aerial. */
+function triangleImage(id) {
+  const m = /^tri:(.+)$/.exec(id);
+  if (!m) return null;
+  const dpr = Math.min(window.devicePixelRatio || 1, 3), size = 20 * dpr, c = document.createElement('canvas'), g = c.getContext('2d'), p = size * 0.1;
+  c.width = size; c.height = size; g.lineJoin = 'round';
+  g.beginPath(); g.moveTo(p, p + size * 0.06); g.lineTo(size - p, p + size * 0.06); g.lineTo(size / 2, size - p); g.closePath(); // point down
+  g.lineWidth = 3 * dpr; g.strokeStyle = '#ffffff'; g.stroke();
+  g.fillStyle = m[1]; g.fill();
   return { data: g.getImageData(0, 0, size, size), pixelRatio: dpr };
 }
 
@@ -766,7 +784,7 @@ export function map_shown() {
       map = null; built = null; box.textContent = 'The map needs WebGL2, which this browser does not provide (' + (e?.message || e) + ').'; return;
     }
     map.touchZoomRotate.disableRotation();
-    map.setMissingStyleImageResolver(id => { if (!map.hasImage(id)) { const im = labelImage(id) || crossImage(id); if (im) map.addImage(id, im.data, { pixelRatio: im.pixelRatio }); } }); // (v6: the styleimagemissing event only notifies)
+    map.setMissingStyleImageResolver(id => { if (!map.hasImage(id)) { const im = labelImage(id) || crossImage(id) || triangleImage(id); if (im) map.addImage(id, im.data, { pixelRatio: im.pixelRatio }); } }); // (v6: the styleimagemissing event only notifies)
     map.on('error', e => {
       const it = (built?.info || []).find(i => i.src === e.sourceId);
       if (!it) return;

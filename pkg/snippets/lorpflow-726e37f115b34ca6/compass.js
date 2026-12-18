@@ -8,7 +8,7 @@ const LOG_MAX = 4800, LOG_TRIM = 800, MIN_GAP_MS = 40; // about 25 readings per 
 const WINDOW_MS = 1200;                                  // readings this close to the shutter tap are handed to Rust
 
 const log = [];
-let running = false;
+let running = false, wanted = false, granted = false; // wanted: logging was asked for; granted: the phone has allowed it (iOS asks once)
 
 const norm = d => ((d % 360) + 360) % 360;
 
@@ -27,27 +27,38 @@ function onOrientation(e) {
   if (log.length > LOG_MAX) log.splice(0, LOG_TRIM);
 }
 
-/** Starts logging the compass. Call straight from a tap (iOS asks permission once). Resolves 'ok', 'denied' or 'unavailable'. */
-export function compass_start() {
-  if (running) return Promise.resolve('ok');
-  if (typeof window === 'undefined' || !('DeviceOrientationEvent' in window)) return Promise.resolve('unavailable');
-  const attach = () => {
-    window.addEventListener('deviceorientationabsolute', onOrientation, true);
-    window.addEventListener('deviceorientation', onOrientation, true);
-    running = true; log.length = 0;
-    return 'ok';
-  };
-  const ask = window.DeviceOrientationEvent.requestPermission;
-  if (typeof ask === 'function') { // iOS: must be requested inside the tap handler, so this is called before anything is awaited
-    return ask.call(window.DeviceOrientationEvent).then(r => (r === 'granted' ? attach() : 'denied'), () => 'denied');
-  }
-  return Promise.resolve(attach());
-}
-
-export function compass_stop() {
+const away = () => typeof document !== 'undefined' && document.hidden;
+const attach = () => {
+  window.addEventListener('deviceorientationabsolute', onOrientation, true);
+  window.addEventListener('deviceorientation', onOrientation, true);
+  running = true; log.length = 0;
+  return 'ok';
+};
+const detach = () => {
   window.removeEventListener('deviceorientationabsolute', onOrientation, true);
   window.removeEventListener('deviceorientation', onOrientation, true);
   running = false; log.length = 0;
+};
+
+/** Starts logging the compass. Call straight from a tap (iOS asks permission once). Resolves 'ok', 'denied' or 'unavailable'.
+ *  Logging stops while the app is away (minimised, or the phone's camera app is in front) and starts again when it is back. */
+export function compass_start() {
+  if (running) return Promise.resolve('ok');
+  if (typeof window === 'undefined' || !('DeviceOrientationEvent' in window)) return Promise.resolve('unavailable');
+  wanted = true;
+  const ask = window.DeviceOrientationEvent.requestPermission;
+  if (typeof ask === 'function') { // iOS: must be requested inside the tap handler, so this is called before anything is awaited
+    return ask.call(window.DeviceOrientationEvent).then(r => { if (r === 'granted') { granted = true; return away() ? 'ok' : attach(); } wanted = false; return 'denied'; }, () => { wanted = false; return 'denied'; });
+  }
+  granted = true;
+  return Promise.resolve(away() ? 'ok' : attach());
+}
+
+export function compass_stop() { wanted = false; detach(); }
+
+if (typeof document !== 'undefined' && document.addEventListener) {
+  document.addEventListener('visibilitychange', () => { if (document.hidden) detach(); else if (wanted && granted && !running) attach(); });
+  if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('pagehide', detach);
 }
 
 const fail = reason => JSON.stringify({ ok: false, reason });
