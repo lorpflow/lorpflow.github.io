@@ -9,7 +9,7 @@
 // named by its `marker` property (symbols/xxx.webp, in the LORPflow folder), at every zoom. Other jobs in jobs.geojson are drawn as before but only from zoom 13.
 //   survey marks: a `wfs` layer with  "join": { url, typeName, key? }  is merged with a second WFS layer on a shared field (marks.key, default geodetic_code): one point per mark, not two.
 //     "marks" (optional) names the fields: heightField (normal_orthometric_height), systemField (coordinate_system), conditionField (mark_condition), key, nzvd / avd (the coordinate system names),
-//     gone (the conditions drawn as a red cross: Destroyed, Searched For and Not Found). Drawing order, bottom to top: gone marks (red crosses), ordinary marks (dots), marks with a height (green upside-down triangles; `style.heightColor` changes the green), then the labels. Zoom: the layer's `minzoom` is where ALL marks are loaded; from `join.minzoom` (default 15) up to that, only marks that have a height are
+//     gone (the conditions drawn as a red cross: Destroyed, Searched For and Not Found). Drawing order, bottom to top: gone marks (red crosses), ordinary marks (dots), marks with a height (green upside-down triangles; `style.heightColor` changes the green), then the labels. `"heightGroup": "<group id>"` on a marks layer adds a second map button (a group of its own, with no layers) that shows only the marks with a height (the triangles, their heights and names): the layer's own button still shows every mark, and both on is the same as the layer's button alone. Zoom: the layer's `minzoom` is where ALL marks are loaded; from `join.minzoom` (default 15) up to that, only marks that have a height are
 //     loaded (the heights layer alone, one request); tapping one then fetches that mark's own record from the marks layer, so the panel shows the same details as for any other mark. A mark with a New Zealand Vertical Datum 2016 height gets "10.302 NZVD" above its point; a mark that has an
 //     Auckland Vertical Datum 1946 height gets that height converted to NZVD2016 (minus LINZ's offset grid, avd.js) below its point as "10.278 Calc". Auckland 1946 heights themselves are never shown.
 //   a layer's  tileMaxzoom  the deepest zoom its tiles exist at (default 19 for tiled layers; the basemap's `maxzoom` defaults to 22): deeper than that the tiles are stretched (overzoom)
@@ -200,7 +200,8 @@ export function _mergeMarks(base, joined, opt = {}) {
 
 /** Which part of a survey-marks layer to load at this zoom: 'full' (every mark: marks layer + heights layer), 'heights' (only marks that have a height: the heights layer alone) or '' (nothing).
  *  d.minzoom (default 13) is where every mark loads; d.join.minzoom (default 15) is where the marks with heights start. */
-export function _markPhase(zoom, d) {
+export function _markPhase(zoom, d, heightsOnly) {
+  if (heightsOnly) return d?.join && zoom >= (d.join.minzoom ?? 15) ? 'heights' : ''; // only the height button is on: just the marks that have a height, from where they start
   const full = d?.minzoom ?? 13, heights = d?.join ? (d.join.minzoom ?? 15) : null;
   return zoom >= full ? 'full' : heights != null && zoom >= heights ? 'heights' : '';
 }
@@ -237,6 +238,14 @@ export function _markView(phase, data, heights, d, failed = '') {
   return { fc: _mergeMarks(data, heights, d.marks), note: failed ? 'heights failed: ' + failed : '' };
 }
 
+/** Which parts of a layer are shown: `own` = the layer's own button is on (everything); `heights` = the layer's height marks, which also show when the layer's
+ *  `heightGroup` button is on. `item` is an entry of the style's `info`. */
+export function _visibility(item, cfg, saved) {
+  const groups = cfg?.groups || [], on = id => { const g = groups.find(x => x.id === id); return !!g && isOn(g, saved); };
+  const own = on(item.group), heightsOnly = !!item.def?.heightGroup && on(item.def.heightGroup);
+  return { own, heights: own || heightsOnly, heightsOnly: !own && heightsOnly };
+}
+
 // ---------- style from layers.json (pure: no browser needed, so it can be tested) ----------
 export function _buildStyle(cfg, fileTexts, saved, me, sel) {
   const keys = cfg?.keys || {}, sources = {}, layers = [], overlay = [], info = [], labels = {};
@@ -256,6 +265,10 @@ export function _buildStyle(cfg, fileTexts, saved, me, sel) {
         minz = hmin != null ? Math.min(d.minzoom ?? JOBS_MINZOOM, hmin) : d.minzoom ?? (jobsLayer ? JOBS_MINZOOM : undefined); // survey marks: the lower of 'every mark' and 'marks with heights'
       const zoom = o => Object.assign(o, minz != null ? { minzoom: minz } : {}, d.maxzoom != null ? { maxzoom: d.maxzoom } : {});
       const add = l => { overlay.push(l); ids.push(l.id); };
+      // survey marks with a second button for just the marks that have a height: those parts (triangle, their labels) are listed in `hids` and show when either button is on
+      const hg = d.heightGroup ? (cfg?.groups || []).find(x => x.id === d.heightGroup) : null, hids = [];
+      const visH = !hg ? vis : (vis === 'visible' || isOn(hg, saved)) ? 'visible' : 'none';
+      const addH = l => { add(l); if (hg) hids.push(l.id); };
       const raster = (tiles, tileSize, tiled) => {
         // tiled layers stop at the zoom their tiles exist at and are stretched beyond it; drawn-on-request layers (arcgis export) make an image at any zoom
         sources[src] = { type: 'raster', tiles: [tiles], tileSize, attribution: d.attribution || '' };
@@ -287,24 +300,34 @@ export function _buildStyle(cfg, fileTexts, saved, me, sel) {
             layout: { visibility: vis, 'icon-image': 'cross:' + (st.goneColor || '#ff3b30'), 'icon-allow-overlap': true, 'icon-ignore-placement': true } }));
           add(zoom({ id: d.id + ':circle', type: 'circle', source: src, filter: marks ? ['all', isPoint, notGone, ['!', hasHeight]] : isPoint, layout: { visibility: vis },
             paint: { 'circle-radius': st.radius, 'circle-color': st.fill || st.color, 'circle-stroke-color': st.stroke || '#ffffff', 'circle-stroke-width': st.strokeWidth ?? 1.5, 'circle-opacity': st.opacity } }));
-          if (marks) add(zoom({ id: d.id + ':height', type: 'symbol', source: src, filter: ['all', isPoint, notGone, hasHeight],
-            layout: { visibility: vis, 'icon-image': 'tri:' + (st.heightColor || '#2fb24c'), 'icon-allow-overlap': true, 'icon-ignore-placement': true } }));
+          if (marks) addH(zoom({ id: d.id + ':height', type: 'symbol', source: src, filter: ['all', isPoint, notGone, hasHeight],
+            layout: { visibility: visH, 'icon-image': 'tri:' + (st.heightColor || '#2fb24c'), 'icon-allow-overlap': true, 'icon-ignore-placement': true } }));
           if (d.label) {
             const lab = typeof d.label === 'string' ? { field: d.label } : d.label;
             labels[d.id] = lab;
             const img = ['concat', 'lbl:', d.id, ':', ['to-string', ['get', lab.field]]];
             const lz = o => (lab.minzoom != null ? Object.assign(o, { minzoom: Math.max(lab.minzoom, o.minzoom ?? 0) }) : o); // the label's own zoom, but never earlier than its layer's
             const hz = o => (lab.minzoom != null ? Object.assign(o, { minzoom: Math.max(Math.min(lab.minzoom, hmin ?? lab.minzoom), o.minzoom ?? 0) }) : o); // height labels: from the heights zoom, not the name's (never earlier than the layer's)
-            add(lz(zoom({ id: d.id + ':label-pt', type: 'symbol', source: src, filter: ['all', ['has', lab.field], isPoint],
-              layout: { visibility: vis, 'icon-image': img, 'icon-anchor': 'left', 'icon-offset': [(st.radius || 5) + 3, 0], 'icon-padding': 2 } })));
+            const ptLayout = (v, a) => ({ visibility: v, 'icon-image': img, 'icon-anchor': 'left', 'icon-offset': [(st.radius || 5) + 3, 0], 'icon-padding': 2 });
+            if (hg && marks) { // the name beside a mark that has a height follows the height button too; every other name only the layer's own
+              const live = ['all', hasHeight, notGone];
+              add(lz(zoom({ id: d.id + ':label-pt', type: 'symbol', source: src, filter: ['all', ['has', lab.field], isPoint, ['!', live]], layout: ptLayout(vis) })));
+              addH(lz(zoom({ id: d.id + ':label-pth', type: 'symbol', source: src, filter: ['all', ['has', lab.field], isPoint, live], layout: ptLayout(visH) })));
+            } else add(lz(zoom({ id: d.id + ':label-pt', type: 'symbol', source: src, filter: ['all', ['has', lab.field], isPoint], layout: ptLayout(vis) })));
             add(lz(zoom({ id: d.id + ':label', type: 'symbol', source: src, filter: ['all', ['has', lab.field], notPoint],
               layout: { visibility: vis, 'icon-image': img, 'icon-anchor': 'center', 'icon-padding': 2 } })));
             if (marks) { // heights: the NZVD2016 height above the point, the NZVD2016 height calculated from Auckland 1946 below it (the name stays beside it)
               const r = (st.radius || 5) + 3, h = f => ['concat', 'lbl:', d.id, ':', ['to-string', ['get', f]]];
-              add(hz(zoom({ id: d.id + ':label-above', type: 'symbol', source: src, filter: ['all', ['has', '_above'], isPoint],
-                layout: { visibility: vis, 'icon-image': h('_above'), 'icon-anchor': 'bottom', 'icon-offset': [0, -r], 'icon-padding': 2 } })));
-              add(hz(zoom({ id: d.id + ':label-below', type: 'symbol', source: src, filter: ['all', ['has', '_below'], isPoint],
-                layout: { visibility: vis, 'icon-image': h('_below'), 'icon-anchor': 'top', 'icon-offset': [0, r], 'icon-padding': 2 } })));
+              const above = (f, anchor, off, suffix, filter, v, adder) => adder(hz(zoom({ id: d.id + ':label-' + suffix, type: 'symbol', source: src, filter,
+                layout: { visibility: v, 'icon-image': h(f), 'icon-anchor': anchor, 'icon-offset': [0, off], 'icon-padding': 2 } })));
+              const gone = ['to-boolean', ['get', '_gone']];
+              // (with a height button, the heights of gone marks stay with the layer's own button: a gone mark has no triangle to go with them)
+              above('_above', 'bottom', -r, 'above', hg ? ['all', ['has', '_above'], isPoint, notGone] : ['all', ['has', '_above'], isPoint], hg ? visH : vis, hg ? addH : add);
+              above('_below', 'top', r, 'below', hg ? ['all', ['has', '_below'], isPoint, notGone] : ['all', ['has', '_below'], isPoint], hg ? visH : vis, hg ? addH : add);
+              if (hg) {
+                above('_above', 'bottom', -r, 'above-g', ['all', ['has', '_above'], isPoint, gone], vis, add);
+                above('_below', 'top', r, 'below-g', ['all', ['has', '_below'], isPoint, gone], vis, add);
+              }
             }
           }
           if (jobsLayer) { // the jobs on the schedule: a picture each (named by `marker`), at every zoom, and with the same group button as the other jobs
@@ -321,7 +344,7 @@ export function _buildStyle(cfg, fileTexts, saved, me, sel) {
         }
         default: return;
       }
-      info.push({ group: g.id, def: Object.assign({}, d, { url }, jobsLayer ? { jobsLayer: true } : {}, d.join ? { join: Object.assign({}, d.join, { url: resolve(d.join.url, keys) }) } : {}), ids, src });
+      info.push({ group: g.id, def: Object.assign({}, d, { url }, jobsLayer ? { jobsLayer: true } : {}, d.join ? { join: Object.assign({}, d.join, { url: resolve(d.join.url, keys) }) } : {}), ids, hids, src });
     });
   });
 
@@ -376,10 +399,10 @@ function setNote(name, text) { if (text) notes.set(name, text); else notes.delet
 function renderNote() { const n = $('map-note'); if (n) n.textContent = [locText, ...[...notes].map(([k, v]) => `${k}: ${v}`)].filter(Boolean).slice(0, 3).join(' · '); }
 
 async function refresh(item) {
-  const d = item.def, name = d.name || d.id, minz = d.minzoom ?? (d.type === 'wfs' ? 13 : 12), phase = d.join ? _markPhase(map.getZoom(), d) : map.getZoom() >= minz ? 'full' : '';
+  const d = item.def, name = d.name || d.id, minz = d.minzoom ?? (d.type === 'wfs' ? 13 : 12), vis = _visibility(item, config, groupsOn());
+  const phase = d.join ? _markPhase(map.getZoom(), d, vis.heightsOnly) : map.getZoom() >= minz ? 'full' : '';
   if (ctl.has(d.id)) ctl.get(d.id).abort();
-  const grp = (config.groups || []).find(g => g.id === item.group);
-  if (!grp || !isOn(grp, groupsOn())) { setNote(name, ''); return; }
+  if (!vis.heights) { setNote(name, ''); return; } // neither the layer's button nor its height button is on
   if (!phase) { setNote(name, ''); return; } // too far out for this layer: nothing is fetched, and nothing is said
   const c = new AbortController(); ctl.set(d.id, c);
   try {
@@ -512,8 +535,10 @@ function renderJob() {
   row.append(btn('H&S', 'primary', () => document.dispatchEvent(new CustomEvent('job-hs', { detail: { job } }))));
   // Map and Navigate: where this job is (its point, or the middle of its outline)
   const c = _centre(h.geometry);
+  if (c) row.append(btn('Map', 'primary', () => jumpToMap(c)));
+  // Emails: the job's Emails folder as a list in the document viewer (not on restricted devices: see html[data-restricted]). A wide button above Navigate.
+  if (!document.documentElement.dataset.restricted) row.append(btn('Emails', 'primary mp-emails', () => window.dispatchEvent(new CustomEvent('job-emails-open', { detail: { job } }))));
   if (c) {
-    row.append(btn('Map', 'primary', () => jumpToMap(c)));
     if (document.documentElement.dataset.nav) row.append(btn('Navigate', 'primary mp-nav', () => window.dispatchEvent(new CustomEvent('job-navigate', { detail: { lat: c[1], lon: c[0], label: h.value || h.name } })))); // Rust opens the phone's navigation app (nav.rs); it sets data-nav on phones only
   } else if (!status) status = say('This job is not on the map');
   box.replaceChildren(row, ...(status ? [status] : []));
@@ -620,11 +645,12 @@ const ICONS = { // 24x24, stroked with the button's colour
   drop: '<path d="M12 3.5s6 6.4 6 10.6a6 6 0 0 1-12 0C6 9.9 12 3.5 12 3.5z"/>',
   contours: '<path d="M3 7.5c3-3 5 3 9 0s6-3 9 0"/><path d="M3 12.5c3-3 5 3 9 0s6-3 9 0"/><path d="M3 17.5c3-3 5 3 9 0s6-3 9 0"/>',
   mark: '<path d="M12 4l8 15H4z"/><circle cx="12" cy="14" r="1.5" fill="currentColor"/>',
+  height: '<path d="M5 6.5h14L12 19z"/>', // an upside-down triangle: the survey marks that have a height
   layers: '<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 12.5l9 5 9-5"/><path d="M3 16.5l9 5 9-5"/>',
 };
-const ICON_WORDS = [['pin', /job|site|project/i], ['drop', /drain|storm|sewer|waste|water|pipe|manhole/i], ['contours', /contour|height|elev|topo|level|terrain/i], ['mark', /survey|mark|control|bench|trig|cadastr/i]];
+const ICON_WORDS = [['height', /height\s*marks?|vertical/i], ['pin', /job|site|project/i], ['drop', /drain|storm|sewer|waste|water|pipe|manhole/i], ['contours', /contour|height|elev|topo|level|terrain/i], ['mark', /survey|mark|control|bench|trig|cadastr/i]];
 
-/** The symbol for a layer group. `"icon"` in layers.json picks one by name (pin, drop, contours, mark, layers) or is shown as it is (an emoji or 1-3 letters);
+/** The symbol for a layer group. `"icon"` in layers.json picks one by name (pin, drop, contours, mark, height, layers) or is shown as it is (an emoji or 1-3 letters);
  *  without it the id and name are matched for the usual words, and anything else gets the layers symbol. */
 export function _groupIcon(g) {
   const want = String(g?.icon ?? '').trim();
@@ -650,6 +676,15 @@ function renderCredits() {
   p.hidden = !list.length;
 }
 
+/** Shows and hides every layer's parts to match the buttons (a layer's height marks show when its own button or its height button is on). */
+function applyVisibility() {
+  const s = groupsOn();
+  (built?.info || []).forEach(i => {
+    const v = _visibility(i, config, s), hs = new Set(i.hids || []);
+    i.ids.forEach(id => { if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', (hs.has(id) ? v.heights : v.own) ? 'visible' : 'none'); });
+  });
+}
+
 function renderChips() {
   renderCredits();
   const box = $('map-groups'), saved = groupsOn();
@@ -663,7 +698,7 @@ function renderChips() {
     b.onclick = () => {
       const s = groupsOn(), on = !isOn(g, s); s[g.id] = on; localStorage.setItem(LS_GROUPS, JSON.stringify(s));
       b.setAttribute('aria-pressed', String(on));
-      (built?.info || []).filter(i => i.group === g.id).forEach(i => i.ids.forEach(id => { if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none'); }));
+      applyVisibility();
       refreshAll();
     };
     box.append(b);

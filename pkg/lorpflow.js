@@ -27,9 +27,9 @@ import * as import12 from "./snippets/lorpflow-726e37f115b34ca6/src/photojob.js"
 import * as import13 from "./snippets/lorpflow-726e37f115b34ca6/src/compass.js"
 import * as import14 from "./snippets/lorpflow-726e37f115b34ca6/src/compass.js"
 import * as import15 from "./snippets/lorpflow-726e37f115b34ca6/src/pwa.js"
-import * as import16 from "./snippets/lorpflow-726e37f115b34ca6/src/backnav.js"
+import * as import16 from "./snippets/lorpflow-726e37f115b34ca6/src/pwa.js"
 import * as import17 from "./snippets/lorpflow-726e37f115b34ca6/src/pwa.js"
-import * as import18 from "./snippets/lorpflow-726e37f115b34ca6/src/pwa.js"
+import * as import18 from "./snippets/lorpflow-726e37f115b34ca6/src/backnav.js"
 
 
 export function main() {
@@ -735,17 +735,17 @@ function __wbg_get_imports() {
             return ret;
         }, arguments); },
         __wbindgen_generic_0000000000000001: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 69, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 70, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_7480785aa6dd4085___convert__closures_____invoke___wasm_bindgen_7480785aa6dd4085___JsValue__core_6a51abefd5362b2___result__Result_____wasm_bindgen_7480785aa6dd4085___JsError___true_);
             return ret;
         },
         __wbindgen_generic_0000000000000002: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("Event")], shim_idx: 110, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("Event")], shim_idx: 107, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_7480785aa6dd4085___convert__closures_____invoke___web_sys_db5037524ca38ae___features__gen_Event__Event______true_);
             return ret;
         },
         __wbindgen_generic_0000000000000003: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [], shim_idx: 88, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [], shim_idx: 109, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_7480785aa6dd4085___convert__closures_____invoke_______true_);
             return ret;
         },
@@ -786,9 +786,9 @@ function __wbg_get_imports() {
         "./snippets/lorpflow-726e37f115b34ca6/src/compass.js": import13,
         "./snippets/lorpflow-726e37f115b34ca6/src/compass.js": import14,
         "./snippets/lorpflow-726e37f115b34ca6/src/pwa.js": import15,
-        "./snippets/lorpflow-726e37f115b34ca6/src/backnav.js": import16,
+        "./snippets/lorpflow-726e37f115b34ca6/src/pwa.js": import16,
         "./snippets/lorpflow-726e37f115b34ca6/src/pwa.js": import17,
-        "./snippets/lorpflow-726e37f115b34ca6/src/pwa.js": import18,
+        "./snippets/lorpflow-726e37f115b34ca6/src/backnav.js": import18,
     };
 }
 

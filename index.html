@@ -99,7 +99,7 @@ main{padding-bottom:calc(var(--bar) + 2.5rem + env(safe-area-inset-bottom))}
 #map-panel-tabs:not([hidden])+#map-panel-body .mp-title{margin-right:0}
 #map-panel .mp-job{margin:0 0 .8rem}#map-panel .mp-job p{margin:.3rem 0 0;font-size:.9rem}#map-panel .mp-job .err{color:var(--err)}
 #map-panel .mp-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.5rem}#map-panel .mp-actions button{min-width:0;padding-left:.4rem;padding-right:.4rem}
-#map-panel .mp-actions .mp-nav{grid-column:1/-1}
+#map-panel .mp-actions .mp-nav,#map-panel .mp-actions .mp-emails{grid-column:1/-1}html[data-restricted] #map-panel .mp-emails{display:none}
 #map-panel .mp-actions .hatched{background:repeating-linear-gradient(135deg,transparent 0 5px,var(--line) 5px 9px);color:var(--mut);border-style:dashed}
 #map-panel .mp-actions .searching{color:var(--mut)}
 #map-panel .mp-mjf{margin:0 0 .8rem}#map-panel .mjf-h{margin:.2rem 0 .1rem;font-size:.85rem;color:var(--mut);font-weight:600}
@@ -123,6 +123,7 @@ main{padding-bottom:calc(var(--bar) + 2.5rem + env(safe-area-inset-bottom))}
 .dbar strong{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink)}
 #docs-status{margin:.4rem .75rem}#docs-status:empty{display:none}
 #docs-atts{list-style:none;margin:0;padding:0}
+#docs-list{list-style:none;margin:0;padding:0;flex:1;min-height:0;overflow:auto}#docs-list li{padding:.2rem .75rem}#docs-list button{width:100%;min-height:2.75rem;text-align:left}
 #docs-view{flex:1;min-height:0;display:flex;flex-direction:column}
 #docs-atts li{padding:.15rem .75rem}#docs-atts button{min-height:2.5rem}#docs-atts a{display:inline-block;padding:.5rem 0;color:var(--acc)}
 #docs-frame{flex:1;min-height:0;width:100%;border:0;background:#fff}
@@ -290,6 +291,7 @@ details.qerr summary{cursor:pointer}
     <div id="tab-settings" hidden>
       <h2>Settings</h2>
       <p>Signed in with Dropbox on this device.</p>
+      <p id="restrict-note" class="hint" hidden></p>
       <p id="map-credits" class="hint" hidden></p>
       <button id="logout-btn">Sign out</button>
     </div>
@@ -349,6 +351,7 @@ details.qerr summary{cursor:pointer}
 <div id="docs" hidden role="dialog" aria-label="Documents">
   <div class="dbar"><button id="docs-back">Back</button><strong id="docs-title">Documents</strong><button id="docs-close">Close</button></div>
   <p id="docs-status" class="warn" aria-live="polite"></p>
+  <ul id="docs-list" hidden></ul>
   <div id="docs-view" hidden>
     <ul id="docs-atts"></ul>
     <iframe id="docs-frame" title="Document" sandbox="allow-popups allow-popups-to-escape-sandbox"></iframe>

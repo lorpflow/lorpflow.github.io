@@ -4,7 +4,7 @@
 // deploy is a new service worker; it fetches ONLY the files whose fingerprint changed (the others are copied from the old cache), checks each
 // download against its fingerprint, and waits. The page offers "Update" (pwa.js); the old version keeps running until then, so nothing changes under
 // a form that is half filled in. Dropbox, map tiles and other sites are never cached here (the synced Dropbox files live in the encrypted vault).
-const VERSION = 'b30c2554cd4f0cd6';
+const VERSION = 'cbe1b81be2d5fe02';
 const FILES = {
   "icons/apple-touch-icon.png": "1cd711ea7ff14262",
   "icons/favicon-32.png": "fa9f71dc17a7a279",
@@ -12,17 +12,17 @@ const FILES = {
   "icons/icon-192.png": "3cf148e24c1ae0e2",
   "icons/icon-512.png": "01872b23d406e2af",
   "icons/maskable-512.png": "b6afadfa4f5d9ce8",
-  "index.html": "04e15c529559b5bb",
+  "index.html": "aa8197cdf569b185",
   "manifest.webmanifest": "4725c7464e3964ec",
-  "pkg/lorpflow.js": "870e527752a464b0",
-  "pkg/lorpflow_bg.wasm": "58c904a91496cdf6",
+  "pkg/lorpflow.js": "d1dc2e9f21adfcf5",
+  "pkg/lorpflow_bg.wasm": "ba613284dcabedc5",
   "pkg/snippets/lorpflow-726e37f115b34ca6/avd.js": "dd4b332684108f04",
   "pkg/snippets/lorpflow-726e37f115b34ca6/backnav.js": "1e73f38f10fc42f8",
   "pkg/snippets/lorpflow-726e37f115b34ca6/compass.js": "aa9096af04f36aab",
   "pkg/snippets/lorpflow-726e37f115b34ca6/editor.js": "aede210f167ecca0",
   "pkg/snippets/lorpflow-726e37f115b34ca6/geo.js": "5cc66acad49796a0",
   "pkg/snippets/lorpflow-726e37f115b34ca6/inline0.js": "f99da473e6bc601a",
-  "pkg/snippets/lorpflow-726e37f115b34ca6/map.js": "04bca1b3ee8fa54c",
+  "pkg/snippets/lorpflow-726e37f115b34ca6/map.js": "2d65064cba0476c3",
   "pkg/snippets/lorpflow-726e37f115b34ca6/mapimg.js": "7d6a9c2252598958",
   "pkg/snippets/lorpflow-726e37f115b34ca6/mjf.js": "4882742d0ea6f28b",
   "pkg/snippets/lorpflow-726e37f115b34ca6/photojob.js": "8bf22c5104f365c2",
@@ -35,7 +35,7 @@ const FILES = {
   "pkg/snippets/lorpflow-726e37f115b34ca6/src/compass.js": "aa9096af04f36aab",
   "pkg/snippets/lorpflow-726e37f115b34ca6/src/editor.js": "aede210f167ecca0",
   "pkg/snippets/lorpflow-726e37f115b34ca6/src/geo.js": "5cc66acad49796a0",
-  "pkg/snippets/lorpflow-726e37f115b34ca6/src/map.js": "04bca1b3ee8fa54c",
+  "pkg/snippets/lorpflow-726e37f115b34ca6/src/map.js": "2d65064cba0476c3",
   "pkg/snippets/lorpflow-726e37f115b34ca6/src/mapimg.js": "7d6a9c2252598958",
   "pkg/snippets/lorpflow-726e37f115b34ca6/src/mjf.js": "4882742d0ea6f28b",
   "pkg/snippets/lorpflow-726e37f115b34ca6/src/photojob.js": "8bf22c5104f365c2",
