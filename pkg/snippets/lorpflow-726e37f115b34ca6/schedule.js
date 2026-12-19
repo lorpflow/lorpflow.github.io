@@ -1,6 +1,6 @@
 // Schedule tab. The schedule is a generated HTML file ("schedule.html") in the LORPflow folder in Dropbox: one table per week, with the
 // job numbers as buttons. We do NOT run that file (its script, its tabs): we read its tables, clean them (see `clean`), and show them with the
-// app's own week tabs. What we copy from the file's own behaviour: the current week comes first (a weekend counts as the coming week), then later
+// app's own week tabs. What we copy from the file's own behaviour: the current week comes first (from 4pm it is already tomorrow, and a weekend, Friday evening included, counts as the coming Monday), then later
 // weeks, undated ones, then past ones. All the weeks are tabs along the top. The zoom is fixed: the sheet is scaled so that it fits the screen
 // from top to bottom (the width does not matter: it scrolls sideways), with today's day scrolled to the left edge (Monday in any other week).
 // Tapping a job number fires 'job-open' on window; map.js answers by opening the info panel for that job.
@@ -15,6 +15,7 @@ import { mjf_ready, mjf_status } from './mjf.js';
 const $ = id => document.getElementById(id);
 const PAD = 12; // the sheet's padding in px (same as the file's own style)
 
+let shownMonday = '';            // the Monday of the week on show (to keep it when a new version of the file arrives)
 let weeks = [];                 // [{ label, sub, monday, sheet: Element }] in the file's order
 let order = [];                 // indexes into weeks, in display order
 let current = 0;                // index into weeks
@@ -76,9 +77,11 @@ export function _parse(text, doc = document) {
 }
 
 // ---------- which week first, which day ----------
-/** Today's day number (0 = Monday) and the Monday of "this week" (a weekend counts as the coming week). */
-export function _weekInfo(date) {
+export const _SWITCH_HOUR = 16; // from 4pm it is already tomorrow (the schedule file's own rule: SWITCH_HOUR in its script)
+/** The day shown, as day number (0 = Monday) and the Monday of its week: from 4pm it is already tomorrow, and a weekend (so Friday evening too) counts as the coming Monday. */
+export function _weekInfo(date, switchHour = _SWITCH_HOUR) {
   const d = new Date(date.getTime());
+  if (d.getHours() >= switchHour) d.setDate(d.getDate() + 1);
   d.setDate(d.getDate() + (d.getDay() === 6 ? 2 : d.getDay() === 0 ? 1 : 0));
   const day = (d.getDay() + 6) % 7;
   d.setDate(d.getDate() - day);
@@ -90,14 +93,22 @@ export function _order(list, thisMon) {
   return list.map((w, i) => i).sort((a, b) => _rank(list[a].monday, thisMon).localeCompare(_rank(list[b].monday, thisMon)));
 }
 
-function now() { return asOf ? new Date(asOf + 'T12:00') : new Date(); }
+function now() { return asOf ? new Date(asOf.includes('T') ? asOf : asOf + 'T12:00') : new Date(); }
 
+/** Works out which day is shown (see `_weekInfo`) and the tab order. True when the day has moved on since the last time (4pm, midnight, a new week). */
 function resort(force) {
-  const d = now();
-  if (!force && d.toDateString() === sortedOn) return;
-  sortedOn = d.toDateString();
-  const w = _weekInfo(d); today = w.today; thisMonday = w.monday;
+  const w = _weekInfo(now()), key = w.monday + ':' + w.today;
+  if (!force && key === sortedOn) return false;
+  const moved = sortedOn !== '' && key !== sortedOn;
+  sortedOn = key; today = w.today; thisMonday = w.monday;
   order = _order(weeks, thisMonday);
+  return moved;
+}
+
+/** The day moved on: show the week that is now first, at its Monday or today (as the schedule file does), not the week that was open. */
+function moveOn() {
+  if (!weeks.length || !resort(false)) return;
+  current = order[0]; drawTabs(); show(current);
 }
 
 // ---------- drawing ----------
@@ -132,7 +143,7 @@ export function _decorate(sheet, ready = mjf_ready(), status = mjf_status) {
 function decorateAll() { weeks.forEach(w => _decorate(w.sheet)); if (weeks.length && current in weeks) size(); }
 
 function show(i) {
-  current = i;
+  current = i; shownMonday = weeks[i].monday;
   const view = $('sched-view');
   _decorate(weeks[i].sheet);
   view.replaceChildren(weeks[i].sheet);
@@ -165,8 +176,9 @@ function draw() {
   $('sched-empty').hidden = !empty;
   $('sched-bar').hidden = empty; $('sched-view').hidden = empty; $('sched-foot').hidden = empty;
   if (empty) return;
-  resort(true);
-  const keep = weeks.findIndex(w => w.monday && w.monday === weeks[current]?.monday);
+  const moved = resort(true);
+  // a new version of the file keeps the week that was open; the first time, or after the day moved on, the first week is shown
+  const keep = !moved && shownMonday ? weeks.findIndex(w => w.monday === shownMonday) : -1;
   current = keep >= 0 ? keep : order[0];
   $('sched-foot').textContent = footerText;
   drawTabs();
@@ -187,7 +199,9 @@ function wire() {
   });
   document.addEventListener('mjf-changed', decorateAll);
   addEventListener('resize', () => { if (innerWidth + 'x' + innerHeight !== laidOut) size(); });
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && weeks.length) { const before = sortedOn; resort(false); if (sortedOn !== before) { drawTabs(); } } });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) moveOn(); });
+  const tick = setInterval(() => { if (!document.hidden) moveOn(); }, 60000); // an open app moves on at 4pm and at midnight, as the file does
+  tick.unref?.();
 }
 
 /** Rust passes every synced file ({name: text}); the schedule is picked out here. Redraws only when the file changed. */
@@ -198,7 +212,7 @@ export function set_schedule(all) {
   if (text === loaded) return;
   loaded = text;
   if (new URLSearchParams(location.search).get('asof')) asOf = new URLSearchParams(location.search).get('asof');
-  if (!text) { weeks = []; footerText = ''; draw(); return; }
+  if (!text) { weeks = []; footerText = ''; shownMonday = ''; draw(); return; }
   try { const p = _parse(text); weeks = p.weeks; footerText = p.footer; } catch (e) { weeks = []; footerText = ''; }
   $('sched-empty').textContent = 'No schedule yet. Put “schedule.html” in the LORPflow folder in Dropbox.';
   draw();
@@ -209,8 +223,7 @@ export function set_schedule(all) {
 export function sched_shown() {
   wire();
   if (!weeks.length) return;
-  const before = sortedOn; resort(false);
-  if (sortedOn !== before) { const keep = weeks.findIndex(w => w.monday && w.monday === weeks[current]?.monday); current = keep >= 0 ? keep : order[0]; drawTabs(); }
+  if (resort(false)) { current = order[0]; drawTabs(); }
   show(current);
 }
 
