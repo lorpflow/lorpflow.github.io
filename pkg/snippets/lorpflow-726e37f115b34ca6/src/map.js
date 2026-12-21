@@ -536,8 +536,12 @@ function renderJob() {
   // Map and Navigate: where this job is (its point, or the middle of its outline)
   const c = _centre(h.geometry);
   if (c) row.append(btn('Map', 'primary', () => jumpToMap(c)));
-  // Emails: the job's Emails folder as a list in the document viewer (not on restricted devices: see html[data-restricted]). A wide button above Navigate.
-  if (!document.documentElement.dataset.restricted) row.append(btn('Emails', 'primary mp-emails', () => window.dispatchEvent(new CustomEvent('job-emails-open', { detail: { job } }))));
+  // Emails: the job's Emails folder as a list in the document viewer (not on restricted devices: see html[data-restricted]).
+  // Folder: the whole job folder to browse. Both buttons are wide, Emails then Folder, above Navigate.
+  if (!document.documentElement.dataset.restricted) {
+    row.append(btn('Emails', 'primary mp-emails', () => window.dispatchEvent(new CustomEvent('job-emails-open', { detail: { job } }))));
+    row.append(btn('Folder', 'primary mp-folder', () => window.dispatchEvent(new CustomEvent('job-folder-open', { detail: { job } }))));
+  }
   if (c) {
     if (document.documentElement.dataset.nav) row.append(btn('Navigate', 'primary mp-nav', () => window.dispatchEvent(new CustomEvent('job-navigate', { detail: { lat: c[1], lon: c[0], label: h.value || h.name } })))); // Rust opens the phone's navigation app (nav.rs); it sets data-nav on phones only
   } else if (!status) status = say('This job is not on the map');

@@ -12,24 +12,23 @@
 // Colours are the AutoCAD colour numbers on a white page (white / very light colours are darkened so they can be seen).
 
 // ---------- loading the library ----------
-let libBase = null, loader = null, libP = null;
+let libBase = null, loader = null, libP = null, makeWorker, startMs = 10000; // makeWorker: undefined = the real one (when there is one), null = none, or a function (tests)
 /** Tests / other layouts: where `vendor/` is (a URL ending in /), or a function that returns the LibreDwg instance and the Dwg_File_Type enum. */
 export function _setLib(x) { libP = null; if (typeof x === 'function') { loader = x; libBase = null; } else { libBase = x; loader = null; } }
+/** Tests: what makes the worker (a function returning something with postMessage / terminate / onmessage / onerror), or null for none. */
+export function _setWorker(f, ms) { makeWorker = f; if (ms !== undefined) startMs = ms; }
+const vendorBase = () => libBase || (typeof document !== 'undefined' ? new URL('vendor/', document.baseURI).href : '');
+async function loadLib(base) {
+  const m = await import(/* webpackIgnore: true */ base + 'libredwg/dist/libredwg-web.js');
+  return { ld: await m.LibreDwg.create(base + 'libredwg/wasm'), types: m.Dwg_File_Type };
+}
 async function lib() {
-  return (libP ||= (async () => {
-    if (loader) return loader();
-    const base = libBase || new URL('vendor/', document.baseURI).href;
-    const m = await import(/* webpackIgnore: true */ base + 'libredwg/dist/libredwg-web.js');
-    return { ld: await m.LibreDwg.create(base + 'libredwg/wasm'), types: m.Dwg_File_Type };
-  })().catch(e => { libP = null; throw e; }));
+  return (libP ||= (async () => (loader ? loader() : loadLib(vendorBase())))().catch(e => { libP = null; throw e; }));
 }
 
-/** Reads a .dwg file and returns the scene to draw. Throws (with a message that can be shown) if the file cannot be read. */
-export async function dwg_open(bytes) {
-  const { ld, types } = await lib();
-  const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+/** Reads the bytes of a .dwg with an already loaded library and returns the scene (throws a message that can be shown). */
+function read({ ld, types }, u8) {
   const buf = u8.byteOffset === 0 && u8.byteLength === u8.buffer.byteLength ? u8.buffer : u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength);
-  if (new TextDecoder().decode(u8.subarray(0, 2)) !== 'AC') throw new Error('This is not a DWG drawing.');
   let dwg, db, version = '';
   try {
     dwg = ld.dwg_read_data(buf, types.DWG);
@@ -44,6 +43,42 @@ export async function dwg_open(bytes) {
     throw new Error('Nothing in this drawing could be shown' + (skipped ? ` (not drawn here: ${skipped})` : '') + '.');
   }
   return scene;
+}
+
+/**
+ * What the worker (dwgworker.js) runs: { buf, base } -> { scene } | { error } (the file cannot be shown: say so) | { infra, error } (the library could not be started here:
+ * the page then tries it itself). Reading and building a big drawing takes seconds, and on the page's own thread that freezes everything, so it is done off to the side.
+ */
+export async function _job({ buf, base }) {
+  let L;
+  try { L = await loadLib(base); } catch (e) { return { infra: true, error: String(e?.message || e) }; }
+  try { return { scene: read(L, new Uint8Array(buf)) }; } catch (e) { return { error: String(e?.message || e) }; }
+}
+
+function viaWorker(u8) {
+  const make = makeWorker !== undefined ? makeWorker : (!loader && typeof Worker !== 'undefined' ? () => new Worker(new URL('./dwgworker.js', import.meta.url), { type: 'module' }) : null);
+  if (!make) return null;
+  return new Promise(resolve => {
+    let w, timer = 0;
+    const done = r => { clearTimeout(timer); try { w?.terminate?.(); } catch { /* gone */ } resolve(r); };
+    try { w = make(); } catch { resolve(null); return; }
+    // the worker says {ready} as soon as its script is running; one that never does (stuck loading, blocked) is given up on, and the page reads the file itself
+    if (startMs) timer = setTimeout(() => done(null), startMs);
+    w.onmessage = e => { if (e.data?.ready) { clearTimeout(timer); return; } done(e.data); };
+    w.onerror = w.onmessageerror = () => done(null); // no module workers here, or the script did not load: read it on the page instead
+    const copy = u8.slice(); // the worker gets this copy (and keeps it): the caller's bytes stay usable
+    try { w.postMessage({ buf: copy.buffer, base: vendorBase() }, [copy.buffer]); } catch { done(null); }
+  });
+}
+
+/** Reads a .dwg file and returns the scene to draw. Throws (with a message that can be shown) if the file cannot be read. */
+export async function dwg_open(bytes) {
+  const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  if (new TextDecoder().decode(u8.subarray(0, 2)) !== 'AC') throw new Error('This is not a DWG drawing.');
+  const r = await viaWorker(u8);
+  if (r && r.scene) return r.scene;
+  if (r && r.error && !r.infra) throw new Error(r.error);
+  return read(await lib(), u8); // no worker (or it could not start the library): on the page itself
 }
 
 // ---------- colours ----------

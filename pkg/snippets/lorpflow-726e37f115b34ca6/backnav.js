@@ -7,6 +7,7 @@
 
 // Topmost first. `close` is the id of the button that closes (or steps back out of) the screen.
 const OVERLAYS = [
+  { id: 'imgzoom', close: 'imgzoom-close' },
   { id: 'editor', close: 'ed-cancel' },
   { id: 'scan', close: 'scan-cancel' },
   { id: 'live', close: 'live-done' },

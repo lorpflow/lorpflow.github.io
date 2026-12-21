@@ -2,6 +2,7 @@
 // mounts the viewer (pdfview.js / dwgview.js, which load their libraries from vendor/ the first time) and tears it down again in `media_close`.
 import { PdfViewer } from './pdfview.js';
 import { dwg_open, DwgViewer, dwg_summary } from './dwgview.js';
+import './imgzoom.js'; // (pictures in an opened email: tap for full screen)
 
 let cur = null, token = 0;
 const $ = id => document.getElementById(id);

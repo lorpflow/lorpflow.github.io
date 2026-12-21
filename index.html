@@ -99,7 +99,7 @@ main{padding-bottom:calc(var(--bar) + 2.5rem + env(safe-area-inset-bottom))}
 #map-panel-tabs:not([hidden])+#map-panel-body .mp-title{margin-right:0}
 #map-panel .mp-job{margin:0 0 .8rem}#map-panel .mp-job p{margin:.3rem 0 0;font-size:.9rem}#map-panel .mp-job .err{color:var(--err)}
 #map-panel .mp-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.5rem}#map-panel .mp-actions button{min-width:0;padding-left:.4rem;padding-right:.4rem}
-#map-panel .mp-actions .mp-nav,#map-panel .mp-actions .mp-emails{grid-column:1/-1}html[data-restricted] #map-panel .mp-emails{display:none}
+#map-panel .mp-actions .mp-nav,#map-panel .mp-actions .mp-emails,#map-panel .mp-actions .mp-folder{grid-column:1/-1}html[data-restricted] #map-panel .mp-emails,html[data-restricted] #map-panel .mp-folder{display:none}
 #map-panel .mp-actions .hatched{background:repeating-linear-gradient(135deg,transparent 0 5px,var(--line) 5px 9px);color:var(--mut);border-style:dashed}
 #map-panel .mp-actions .searching{color:var(--mut)}
 #map-panel .mp-mjf{margin:0 0 .8rem}#map-panel .mjf-h{margin:.2rem 0 .1rem;font-size:.85rem;color:var(--mut);font-weight:600}
@@ -127,6 +127,9 @@ main{padding-bottom:calc(var(--bar) + 2.5rem + env(safe-area-inset-bottom))}
 #docs-view{flex:1;min-height:0;display:flex;flex-direction:column}
 #docs-atts li{padding:.15rem .75rem}#docs-atts button{min-height:2.5rem}#docs-atts a{display:inline-block;padding:.5rem 0;color:var(--acc)}
 #docs-frame{flex:1;min-height:0;width:100%;border:0;background:#fff}
+#imgzoom{position:fixed;inset:0;z-index:60;background:#000;touch-action:none;overflow:hidden;user-select:none;-webkit-user-select:none}#imgzoom[hidden]{display:none}
+#imgzoom img{position:absolute;left:0;top:0;transform-origin:0 0;max-width:none;max-height:none;will-change:transform;-webkit-user-drag:none}
+#imgzoom-bar{position:absolute;left:0;right:0;top:0;display:flex;gap:.4rem;align-items:center;padding:calc(.5rem + env(safe-area-inset-top,0px)) .75rem .5rem;background:linear-gradient(#000a,#0000);z-index:1}#imgzoom-bar button{min-width:2.75rem;min-height:2.75rem;border-radius:.6rem;border:0;background:#fff3;color:#fff;font-size:1.1rem}#imgzoom-bar .iz-pct{margin-left:auto;color:#fff;font-variant-numeric:tabular-nums}
 #docs-media{flex:1;min-height:0;display:flex;flex-direction:column}
 #docs-media-bar{display:flex;align-items:center;gap:.4rem;padding:.4rem .75rem;border-bottom:1px solid var(--line);flex-wrap:wrap}#docs-media-bar button{min-width:2.75rem;min-height:2.5rem}
 #docs-media-bar .dm-page{margin-left:auto;color:var(--ink);font-variant-numeric:tabular-nums}
@@ -360,9 +363,10 @@ details.qerr summary{cursor:pointer}
   <ul id="docs-list" hidden></ul>
   <div id="docs-view" hidden>
     <ul id="docs-atts"></ul>
-    <iframe id="docs-frame" title="Document" sandbox="allow-popups allow-popups-to-escape-sandbox"></iframe>
+    <iframe id="docs-frame" title="Document" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"></iframe>
   </div>
   <div id="docs-media" hidden></div>
+  <div id="imgzoom" hidden role="dialog" aria-label="Picture"><div id="imgzoom-bar"><button type="button" id="imgzoom-close" aria-label="Close picture">✕</button><button type="button" id="imgzoom-fit" aria-label="Fit to screen">Fit</button><span class="iz-pct" id="imgzoom-pct" aria-live="polite"></span></div></div>
 </div>
 <div id="who" hidden role="dialog" aria-modal="true" aria-labelledby="who-h">
   <div class="who-card">
