@@ -4,7 +4,7 @@
 // deploy is a new service worker; it fetches ONLY the files whose fingerprint changed (the others are copied from the old cache), checks each
 // download against its fingerprint, and waits. The page offers "Update" (pwa.js); the old version keeps running until then, so nothing changes under
 // a form that is half filled in. Dropbox, map tiles and other sites are never cached here (the synced Dropbox files live in the encrypted vault).
-const VERSION = 'e7e2826991ad8e55';
+const VERSION = '62b1d48877d9637b';
 const FILES = {
   "icons/apple-touch-icon.png": "1cd711ea7ff14262",
   "icons/favicon-32.png": "fa9f71dc17a7a279",
@@ -12,21 +12,22 @@ const FILES = {
   "icons/icon-192.png": "3cf148e24c1ae0e2",
   "icons/icon-512.png": "01872b23d406e2af",
   "icons/maskable-512.png": "b6afadfa4f5d9ce8",
-  "index.html": "aa4fa0b2e2282fd6",
+  "index.html": "658b923f2a72f310",
   "manifest.webmanifest": "4725c7464e3964ec",
-  "pkg/lorpflow.js": "75f7bbbe348057ad",
-  "pkg/lorpflow_bg.wasm": "77b2c3aa31e9043c",
+  "pkg/lorpflow.js": "43b065c432a6afbb",
+  "pkg/lorpflow_bg.wasm": "1b47d84dd7704497",
   "pkg/snippets/lorpflow-726e37f115b34ca6/avd.js": "dd4b332684108f04",
-  "pkg/snippets/lorpflow-726e37f115b34ca6/backnav.js": "53bd791517edb15f",
+  "pkg/snippets/lorpflow-726e37f115b34ca6/backnav.js": "44e0c3d4e5acdb10",
   "pkg/snippets/lorpflow-726e37f115b34ca6/compass.js": "aa9096af04f36aab",
-  "pkg/snippets/lorpflow-726e37f115b34ca6/docmedia.js": "6bb0fc2d6d64b311",
+  "pkg/snippets/lorpflow-726e37f115b34ca6/docframe.js": "1f6ea1b37ea14a6f",
+  "pkg/snippets/lorpflow-726e37f115b34ca6/docmedia.js": "7d96f7f88d491ab7",
   "pkg/snippets/lorpflow-726e37f115b34ca6/dwgview.js": "b00fe9b839863afb",
   "pkg/snippets/lorpflow-726e37f115b34ca6/dwgworker.js": "98232a5543aad941",
   "pkg/snippets/lorpflow-726e37f115b34ca6/editor.js": "aede210f167ecca0",
   "pkg/snippets/lorpflow-726e37f115b34ca6/geo.js": "5cc66acad49796a0",
-  "pkg/snippets/lorpflow-726e37f115b34ca6/imgzoom.js": "8233fff34fa54427",
+  "pkg/snippets/lorpflow-726e37f115b34ca6/imgzoom.js": "ae442c46aa2b4746",
   "pkg/snippets/lorpflow-726e37f115b34ca6/inline0.js": "f99da473e6bc601a",
-  "pkg/snippets/lorpflow-726e37f115b34ca6/map.js": "dea262440115d9b8",
+  "pkg/snippets/lorpflow-726e37f115b34ca6/map.js": "2cb028f2cd739af8",
   "pkg/snippets/lorpflow-726e37f115b34ca6/mapimg.js": "7d6a9c2252598958",
   "pkg/snippets/lorpflow-726e37f115b34ca6/mjf.js": "4882742d0ea6f28b",
   "pkg/snippets/lorpflow-726e37f115b34ca6/pdfview.js": "64f13c800852aa0d",
@@ -37,15 +38,16 @@ const FILES = {
   "pkg/snippets/lorpflow-726e37f115b34ca6/schedule.js": "15b3d0a399e8b43e",
   "pkg/snippets/lorpflow-726e37f115b34ca6/sheets.js": "b0f7451e6eb1a6a5",
   "pkg/snippets/lorpflow-726e37f115b34ca6/src/avd.js": "dd4b332684108f04",
-  "pkg/snippets/lorpflow-726e37f115b34ca6/src/backnav.js": "53bd791517edb15f",
+  "pkg/snippets/lorpflow-726e37f115b34ca6/src/backnav.js": "44e0c3d4e5acdb10",
   "pkg/snippets/lorpflow-726e37f115b34ca6/src/compass.js": "aa9096af04f36aab",
-  "pkg/snippets/lorpflow-726e37f115b34ca6/src/docmedia.js": "6bb0fc2d6d64b311",
+  "pkg/snippets/lorpflow-726e37f115b34ca6/src/docframe.js": "1f6ea1b37ea14a6f",
+  "pkg/snippets/lorpflow-726e37f115b34ca6/src/docmedia.js": "7d96f7f88d491ab7",
   "pkg/snippets/lorpflow-726e37f115b34ca6/src/dwgview.js": "b00fe9b839863afb",
   "pkg/snippets/lorpflow-726e37f115b34ca6/src/dwgworker.js": "98232a5543aad941",
   "pkg/snippets/lorpflow-726e37f115b34ca6/src/editor.js": "aede210f167ecca0",
   "pkg/snippets/lorpflow-726e37f115b34ca6/src/geo.js": "5cc66acad49796a0",
-  "pkg/snippets/lorpflow-726e37f115b34ca6/src/imgzoom.js": "8233fff34fa54427",
-  "pkg/snippets/lorpflow-726e37f115b34ca6/src/map.js": "dea262440115d9b8",
+  "pkg/snippets/lorpflow-726e37f115b34ca6/src/imgzoom.js": "ae442c46aa2b4746",
+  "pkg/snippets/lorpflow-726e37f115b34ca6/src/map.js": "2cb028f2cd739af8",
   "pkg/snippets/lorpflow-726e37f115b34ca6/src/mapimg.js": "7d6a9c2252598958",
   "pkg/snippets/lorpflow-726e37f115b34ca6/src/mjf.js": "4882742d0ea6f28b",
   "pkg/snippets/lorpflow-726e37f115b34ca6/src/pdfview.js": "64f13c800852aa0d",
@@ -55,8 +57,10 @@ const FILES = {
   "pkg/snippets/lorpflow-726e37f115b34ca6/src/scan.js": "6b86055c4e54ebda",
   "pkg/snippets/lorpflow-726e37f115b34ca6/src/schedule.js": "15b3d0a399e8b43e",
   "pkg/snippets/lorpflow-726e37f115b34ca6/src/sheets.js": "b0f7451e6eb1a6a5",
+  "pkg/snippets/lorpflow-726e37f115b34ca6/src/tiffworker.js": "853dad6b0c77aee2",
   "pkg/snippets/lorpflow-726e37f115b34ca6/src/vault.js": "51ba77a52e4b79f6",
   "pkg/snippets/lorpflow-726e37f115b34ca6/src/xform.js": "639e84c9fad2fd4c",
+  "pkg/snippets/lorpflow-726e37f115b34ca6/tiffworker.js": "853dad6b0c77aee2",
   "pkg/snippets/lorpflow-726e37f115b34ca6/vault.js": "51ba77a52e4b79f6",
   "pkg/snippets/lorpflow-726e37f115b34ca6/xform.js": "639e84c9fad2fd4c",
   "vendor/libredwg/dist/libredwg-web.js": "b899f620c5a095cb",
@@ -86,7 +90,9 @@ const FILES = {
   "vendor/pdfjs/wasm/jbig2_nowasm_fallback.js": "f74178d75141f345",
   "vendor/pdfjs/wasm/openjpeg.wasm": "e86aa0b269bcfe42",
   "vendor/pdfjs/wasm/openjpeg_nowasm_fallback.js": "fe856503c00dfaff",
-  "vendor/pdfjs/wasm/qcms_bg.wasm": "ba07e09daac74f5e"
+  "vendor/pdfjs/wasm/qcms_bg.wasm": "ba07e09daac74f5e",
+  "vendor/utif/UTIF.js": "e7a82784f096c789",
+  "vendor/utif/pako_inflate.min.js": "20409a8f461b3852"
 };
 
 const PREFIX = 'lorpflow-', CACHE = PREFIX + VERSION, META = 'sw-manifest.json';

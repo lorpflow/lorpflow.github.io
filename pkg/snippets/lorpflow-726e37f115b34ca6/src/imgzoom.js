@@ -6,13 +6,16 @@ const $ = id => document.getElementById(id);
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
 export class ImageZoom {
-  constructor(layer) {
+  /** `pane`: the picture sits in the document viewer (docmedia.js) rather than full screen: no ✕, keys or tap-to-close; `onScale(percent)` reports the size. */
+  constructor(layer, { pane = false, onScale } = {}) {
+    this.pane = pane; this.onScale = onScale;
     this.layer = layer; this.img = null; this.pointers = new Map(); this.tapAt = 0; this.tapX = 0; this.tapY = 0;
     this.s = 1; this.x = 0; this.y = 0; this.fit = 1; this.nw = 0; this.nh = 0;
     const on = (t, f, o) => layer.addEventListener(t, f, o);
     on('pointerdown', e => this.down(e)); on('pointermove', e => this.move(e)); on('pointerup', e => this.up(e)); on('pointercancel', e => this.up(e, true));
     on('wheel', e => { if (this.layer.hidden) return; e.preventDefault(); const r = layer.getBoundingClientRect(); this.zoomAt(Math.pow(1.0022, -e.deltaY), e.clientX - r.left, e.clientY - r.top); }, { passive: false });
     // (a double tap or double click is two quick taps, handled in `up`: a `dblclick` listener as well would undo it)
+    if (pane) return;
     $('imgzoom-close')?.addEventListener('click', () => this.hide());
     $('imgzoom-fit')?.addEventListener('click', () => this.reset());
     this.key = e => { if (this.layer.hidden) return; if (e.key === 'Escape') this.hide(); else if (e.key === '+' || e.key === '=') this.zoomAt(1.5); else if (e.key === '-') this.zoomAt(1 / 1.5); else if (e.key === '0') this.reset(); };
@@ -32,12 +35,12 @@ export class ImageZoom {
     this.layer.hidden = false;
     this.fit = Math.min(this.W / this.nw, this.H / this.nh, 3); // as big as the screen allows (a small picture is not blown up more than 3×)
     this.reset();
-    $('imgzoom-close')?.focus?.();
+    if (!this.pane) $('imgzoom-close')?.focus?.();
   }
   hide(quiet) {
     this.pointers.clear();
     if (this.img) { this.img.remove(); this.img = null; }
-    if (!quiet) this.layer.hidden = true;
+    if (!quiet && !this.pane) this.layer.hidden = true;
   }
   destroy() { document.removeEventListener('keydown', this.key); this.hide(); }
 
@@ -55,7 +58,9 @@ export class ImageZoom {
   apply() {
     this.limit();
     if (this.img) this.img.style.transform = `translate(${this.x}px,${this.y}px) scale(${this.s})`;
-    const pct = $('imgzoom-pct'); if (pct) pct.textContent = Math.round(this.s * 100) + '%';
+    const text = Math.round(this.s * 100) + '%';
+    if (this.pane) return this.onScale?.(text);
+    const pct = $('imgzoom-pct'); if (pct) pct.textContent = text;
   }
   /** Scale to `s` keeping the point (px, py) of the screen where it is (qx, qy: where it ends up, for a pinch that also moves). */
   setScale(s, px = this.W / 2, py = this.H / 2, qx = px, qy = py) {
@@ -91,7 +96,7 @@ export class ImageZoom {
     this.tapAt = now; this.tapX = px; this.tapY = py;
     // a tap on the black around the picture closes it
     const inside = px >= this.x && px <= this.x + this.nw * this.s && py >= this.y && py <= this.y + this.nh * this.s;
-    if (!inside) this.hide();
+    if (!inside && !this.pane) this.hide();
   }
 }
 

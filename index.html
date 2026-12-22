@@ -74,9 +74,14 @@ button.link{border:0;background:none;color:var(--mut);text-decoration:underline;
 #mh-bar{flex-wrap:wrap}.mh-btns{display:flex;gap:.5rem}
 :root{--bar:3.6rem}
 main{padding-bottom:calc(var(--bar) + 2.5rem + env(safe-area-inset-bottom))}
-#bottom{position:fixed;left:0;right:0;bottom:0;z-index:5;display:grid;grid-template-columns:repeat(5,1fr);height:calc(var(--bar) + env(safe-area-inset-bottom));padding:0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);background:var(--card);border-top:1px solid var(--line)}
+#bottom{position:fixed;left:0;right:0;bottom:0;z-index:5;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);height:calc(var(--bar) + env(safe-area-inset-bottom));padding:0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);background:var(--card);border-top:1px solid var(--line)}
 #bottom button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.2rem;height:var(--bar);min-height:0;padding:0;border:0;border-radius:0;background:none;font-size:.75rem;font-weight:600;color:var(--mut)}
-#bottom button[aria-current=page]{color:var(--acc)}
+#bottom button[aria-current=page]{color:var(--acc)}html[data-restricted] #nav-dropbox{display:none}
+#tab-dropbox{position:fixed;left:0;right:0;top:env(safe-area-inset-top);bottom:calc(var(--bar) + env(safe-area-inset-bottom));z-index:1;background:var(--bg);display:flex;flex-direction:column}#tab-dropbox[hidden]{display:none}
+#dbx-q{box-sizing:border-box;width:auto;margin:.6rem .75rem .3rem;min-height:2.75rem;font-size:1rem}
+.dbx-bar{display:flex;align-items:center;gap:.6rem;margin:0 .75rem;min-height:2.75rem}#dbx-up{flex:none;width:auto;margin:0}#dbx-path{font-size:.9rem;color:var(--mut);overflow-wrap:anywhere;min-width:0}
+#dbx-status{margin:.3rem .75rem}#dbx-status:empty{display:none}
+.dbx-scroll{flex:1;min-height:0;overflow:auto;padding:0 .75rem .75rem}#dbx-list{list-style:none;margin:0;padding:0}#dbx-list li{padding:.2rem 0}#dbx-list button,#dbx-more{width:100%;min-height:2.75rem;text-align:left;overflow-wrap:anywhere}#dbx-list small{display:block;color:var(--mut);font-weight:400}#dbx-more{margin-top:.4rem;text-align:center}
 #bottom svg{width:1.5rem;height:1.5rem;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 #tab-maps{position:fixed;left:0;right:0;top:0;bottom:calc(var(--bar) + env(safe-area-inset-bottom));z-index:1;background:var(--bg)}
 #map{position:absolute;inset:0}
@@ -88,6 +93,15 @@ main{padding-bottom:calc(var(--bar) + 2.5rem + env(safe-area-inset-bottom))}
 .map-grp[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:var(--on-acc)}
 .map-grp svg{width:1.45rem;height:1.45rem;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .map-grp span{font-size:1.15rem;line-height:1;font-weight:700}
+#map-search{position:absolute;right:.6rem;top:.6rem;z-index:7}
+#map-search-btn[aria-expanded=false] .s-close,#map-search-btn[aria-expanded=true] .s-open{display:none}
+#map-search-box{position:absolute;right:3.15rem;top:0;width:min(calc(100vw - 7.6rem),22rem);animation:map-search-open .18s ease-out}#map-search-box[hidden]{display:none}
+@keyframes map-search-open{from{width:2.75rem;opacity:0}}
+@media(prefers-reduced-motion:reduce){#map-search-box{animation:none}}
+#map-search-input{box-sizing:border-box;width:100%;height:2.75rem;min-height:0;margin:0;padding:0 .9rem;font-size:1rem;border-radius:1.4rem;border:1px solid var(--line);background:var(--card);color:var(--ink);box-shadow:0 1px 4px rgba(0,0,0,.4)}
+#map-search-results{list-style:none;margin:.35rem 0 0;padding:0;max-height:40vh;overflow-y:auto;background:var(--card);color:var(--ink);border-radius:.8rem;box-shadow:0 2px 10px rgba(0,0,0,.4)}#map-search-results:empty{display:none}
+#map-search-results li{padding:0;margin:0}#map-search-results li:not(:has(button)){padding:.7rem .9rem;color:var(--mut)}#map-search-results li+li{border-top:1px solid var(--line)}
+#map-search-results button{display:block;width:100%;min-height:2.75rem;margin:0;padding:.5rem .9rem;text-align:left;background:none;border:0;border-radius:0;color:inherit}
 .map-panel{position:fixed;left:0;right:0;bottom:calc(var(--bar) + env(safe-area-inset-bottom));z-index:6;max-height:50%;display:flex;flex-direction:column;background:var(--card);color:var(--ink);border-top:1px solid var(--line);border-radius:1rem 1rem 0 0;box-shadow:0 -2px 12px rgba(0,0,0,.35)}
 #map-panel-close{position:absolute;top:.3rem;right:.4rem;z-index:1;width:2.5rem;height:2.5rem;min-height:0;padding:0;border:0;background:none;font-size:1.6rem;line-height:1;color:var(--mut)}
 #map-panel-tabs{display:flex;gap:.4rem;overflow-x:auto;padding:.55rem 3rem .4rem .6rem;scrollbar-width:none;flex:none}
@@ -98,8 +112,8 @@ main{padding-bottom:calc(var(--bar) + 2.5rem + env(safe-area-inset-bottom))}
 .mp-title{margin:0 2.5rem .4rem 0;font-size:1.05rem;word-break:break-word}
 #map-panel-tabs:not([hidden])+#map-panel-body .mp-title{margin-right:0}
 #map-panel .mp-job{margin:0 0 .8rem}#map-panel .mp-job p{margin:.3rem 0 0;font-size:.9rem}#map-panel .mp-job .err{color:var(--err)}
-#map-panel .mp-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.5rem}#map-panel .mp-actions button{min-width:0;padding-left:.4rem;padding-right:.4rem}
-#map-panel .mp-actions .mp-nav,#map-panel .mp-actions .mp-emails,#map-panel .mp-actions .mp-folder{grid-column:1/-1}html[data-restricted] #map-panel .mp-emails,html[data-restricted] #map-panel .mp-folder{display:none}
+#map-panel .mp-actions{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:.5rem}#map-panel .mp-actions button{grid-column:span 2;min-width:0;padding-left:.4rem;padding-right:.4rem}
+#map-panel .mp-actions .mp-folder,#map-panel .mp-actions .mp-emails{grid-column:span 3}#map-panel .mp-actions .mp-nav{grid-column:1/-1}html[data-restricted] #map-panel .mp-emails,html[data-restricted] #map-panel .mp-folder{display:none}
 #map-panel .mp-actions .hatched{background:repeating-linear-gradient(135deg,transparent 0 5px,var(--line) 5px 9px);color:var(--mut);border-style:dashed}
 #map-panel .mp-actions .searching{color:var(--mut)}
 #map-panel .mp-mjf{margin:0 0 .8rem}#map-panel .mjf-h{margin:.2rem 0 .1rem;font-size:.85rem;color:var(--mut);font-weight:600}
@@ -132,8 +146,9 @@ main{padding-bottom:calc(var(--bar) + 2.5rem + env(safe-area-inset-bottom))}
 #imgzoom-bar{position:absolute;left:0;right:0;top:0;display:flex;gap:.4rem;align-items:center;padding:calc(.5rem + env(safe-area-inset-top,0px)) .75rem .5rem;background:linear-gradient(#000a,#0000);z-index:1}#imgzoom-bar button{min-width:2.75rem;min-height:2.75rem;border-radius:.6rem;border:0;background:#fff3;color:#fff;font-size:1.1rem}#imgzoom-bar .iz-pct{margin-left:auto;color:#fff;font-variant-numeric:tabular-nums}
 #docs-media{flex:1;min-height:0;display:flex;flex-direction:column}
 #docs-media-bar{display:flex;align-items:center;gap:.4rem;padding:.4rem .75rem;border-bottom:1px solid var(--line);flex-wrap:wrap}#docs-media-bar button{min-width:2.75rem;min-height:2.5rem}
-#docs-media-bar .dm-page{margin-left:auto;color:var(--ink);font-variant-numeric:tabular-nums}
+#docs-media-bar .dm-pager{display:flex;align-items:center;gap:.4rem;white-space:nowrap}#docs-media-bar .dm-page{margin-left:auto;color:var(--ink);font-variant-numeric:tabular-nums}
 #docs-media-view{flex:1;min-height:0;position:relative;background:#666;overflow:hidden}
+#docs-media-view.dm-image{background:#000;touch-action:none;user-select:none;-webkit-user-select:none}#docs-media-view.dm-image img{position:absolute;left:0;top:0;transform-origin:0 0;max-width:none;max-height:none;-webkit-user-drag:none}
 .dm-layers{position:absolute;right:.5rem;top:.5rem;z-index:2;max-height:70%;max-width:80%;overflow:auto;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:.6rem;padding:.4rem .7rem;box-shadow:0 2px 10px rgba(0,0,0,.35)}
 .dm-layers label{display:flex;align-items:center;gap:.4rem;padding:.3rem 0;white-space:nowrap}.dm-swatch{display:inline-block;width:.9rem;height:.9rem;border:1px solid var(--line);border-radius:.2rem}
 #scan{position:fixed;inset:0;z-index:30;background:#000;color:#fff;display:flex;flex-direction:column;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
@@ -294,8 +309,18 @@ details.qerr summary{cursor:pointer}
     <div id="tab-maps" hidden>
       <div id="map" role="application" aria-label="Map"></div>
       <div id="map-groups" role="group" aria-label="Map layers"></div>
+      <div id="map-search">
+        <div id="map-search-box" hidden><input id="map-search-input" type="search" placeholder="Job number or address" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search" aria-label="Search jobs"><ul id="map-search-results" aria-live="polite"></ul></div>
+        <button id="map-search-btn" type="button" class="map-grp" aria-label="Search jobs" title="Search jobs" aria-expanded="false"><svg class="s-open" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/></svg><svg class="s-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </div>
       <button id="map-locate" aria-label="Centre on my location" title="Centre on my location"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button>
       <p id="map-note" class="map-note" aria-live="polite"></p>
+    </div>
+    <div id="tab-dropbox" hidden>
+      <input id="dbx-q" type="search" placeholder="Search Dropbox" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search" aria-label="Search Dropbox">
+      <div class="dbx-bar"><button id="dbx-up" type="button" hidden>‹ Back</button><span id="dbx-path">Dropbox</span></div>
+      <p id="dbx-status" class="hint" aria-live="polite"></p>
+      <div class="dbx-scroll"><ul id="dbx-list"></ul><button id="dbx-more" type="button" hidden>More results</button></div>
     </div>
     <div id="tab-settings" hidden>
       <h2>Settings</h2>
@@ -314,6 +339,7 @@ details.qerr summary{cursor:pointer}
       <button id="nav-photos"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-2h6l2 2h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg><span>Photos</span></button>
       <button id="nav-form"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4h6v3H9zM8.5 12.5l1.5 1.5 3-3M8.5 17.5h7"/></svg><span>Forms</span></button>
       <button id="nav-maps"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6.5-6-6.5-11a6.5 6.5 0 0 1 13 0c0 5-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.5"/></svg><span>Maps</span></button>
+      <button id="nav-dropbox"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h6l2 2.5h10V19H3z"/></svg><span>Dropbox</span></button>
       <button id="nav-settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg><span>Settings</span></button>
     </nav>
   </section>

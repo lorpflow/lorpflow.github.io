@@ -1,7 +1,7 @@
 // Map tab (MapLibre GL, WebGL). Everything shown comes from ONE file in Dropbox, layers.json, so API keys are never
 // in this site's source: they are only fetched after signing in. See README for the format.
 //   keys      { name: secret }            referenced as {key:name} inside urls/tokens
-//   basemap   { url, attribution, maxzoom }
+//   basemap   { url, attribution, maxzoom, labels? }  labels = URL of a LINZ vector style (labels-v2): its road and place names are drawn over the basemap
 //   pdfMap    { url, zoom, attribution }  tiles used for the location map in form PDFs
 //   groups    [ { id, name, on, icon?, layers: [ layer ] } ]   one round symbol down the left of the map per group; icon = pin | drop | contours | mark | layers, or an emoji / 1-3 letters (else chosen from the id and name)
 //   jobSymbol { height, anchor }  shown height (px, default 88) and anchor (default center: the picture is centred on the job's point; bottom for a pin) of the symbols of the jobs in currentJobs.geojson
@@ -92,6 +92,29 @@ export function _jobHits(cfg, texts, job) {
     }
   }
   return _tabNames(out);
+}
+
+const fold = s => String(s).normalize('NFD').replace(/\p{M}/gu, '').toLowerCase(); // any capitals, with or without macrons
+let jobList = { text: null, items: [] }; // jobs.geojson read once per version of the file
+/** The jobs in jobs.geojson whose `label` holds every word typed, one per job: labels starting with the text first, then highest (newest) first. null = no jobs.geojson yet. */
+export function _searchJobs(texts, query, limit = 30) {
+  const text = fileByName(texts || {}, 'jobs.geojson');
+  if (text === undefined) return null;
+  if (jobList.text !== text) {
+    let fc; try { fc = JSON.parse(text); } catch (e) { fc = null; }
+    const by = new Map();
+    for (const f of fc?.features || []) {
+      const label = labelOf(f?.properties); if (!label) continue;
+      const job = _jobId(f.properties), key = (job ?? '') + '|' + label;
+      if (by.has(key) && !(f.geometry?.type === 'Point' && by.get(key).geometry?.type !== 'Point')) continue; // a job's point beats its outline
+      by.set(key, { label, find: fold(label), job, props: f.properties, geometry: f.geometry });
+    }
+    jobList = { text, items: [...by.values()] };
+  }
+  const q = fold(query).trim(), words = q.split(/\s+/);
+  if (!q) return [];
+  return jobList.items.filter(x => words.every(w => x.find.includes(w)))
+    .sort((a, b) => b.find.startsWith(q) - a.find.startsWith(q) || b.label.localeCompare(a.label, 'en-NZ', { numeric: true })).slice(0, limit);
 }
 
 /** A single [lon, lat] to go to for any shape: the point itself, the middle of a line, or the centre of an area's outline. null if there is none. */
@@ -246,8 +269,34 @@ export function _visibility(item, cfg, saved) {
   return { own, heights: own || heightsOnly, heightsOnly: !own && heightsOnly };
 }
 
+// ---------- road and place names over the aerial: a LINZ vector style (`basemap.labels` in layers.json) ----------
+/** The parts of a LINZ style (labels-v2) that go over the basemap: its vector sources, their line / area / name layers, fonts and icons. Ids get a `bml:` prefix so
+ *  they can never clash with the app's own. LINZ addresses that start with "/" or have no key are completed from the style's own URL. */
+export function _labelStyle(json, styleUrl) {
+  if (!json?.sources || !Array.isArray(json.layers)) throw new Error('not a map style');
+  const base = new URL(styleUrl), api = base.searchParams.get('api');
+  const full = u => {
+    let s = String(u).replace('{tileMatrix}', 'WebMercatorQuad');
+    if (s.startsWith('/')) s = base.origin + s;
+    if (api && s.startsWith(base.origin + '/') && !/[?&]api=/.test(s)) s += (s.includes('?') ? '&' : '?') + 'api=' + encodeURIComponent(api);
+    return s;
+  };
+  const sources = {}, layers = [];
+  for (const l of json.layers) {
+    const s = json.sources[l.source];
+    if (s?.type !== 'vector') continue; // no background or imagery: the basemap stays as it is
+    const src = 'bml:' + l.source;
+    sources[src] ??= Object.assign({}, s, s.url ? { url: full(s.url) } : {}, s.tiles ? { tiles: s.tiles.map(full) } : {});
+    layers.push(Object.assign({}, l, { id: 'bml:' + l.id, source: src }));
+  }
+  const extra = {};
+  if (json.glyphs) extra.glyphs = full(json.glyphs);
+  if (json.sprite) extra.sprite = Array.isArray(json.sprite) ? json.sprite.map(x => Object.assign({}, x, { url: full(x.url) })) : full(json.sprite);
+  return { sources, layers, extra };
+}
+
 // ---------- style from layers.json (pure: no browser needed, so it can be tested) ----------
-export function _buildStyle(cfg, fileTexts, saved, me, sel) {
+export function _buildStyle(cfg, fileTexts, saved, me, sel, names) {
   const keys = cfg?.keys || {}, sources = {}, layers = [], overlay = [], info = [], labels = {};
   const cur = _currentJobs(fileTexts, null);
   const bm = cfg?.basemap;
@@ -255,6 +304,7 @@ export function _buildStyle(cfg, fileTexts, saved, me, sel) {
     sources.basemap = { type: 'raster', tiles: [resolve(bm.url, keys)], tileSize: bm.tileSize || 256, maxzoom: bm.maxzoom ?? 22, attribution: bm.attribution || '' };
     layers.push({ id: 'basemap', type: 'raster', source: 'basemap' });
   } else layers.push({ id: 'bg', type: 'background', paint: { 'background-color': '#1b2230' } });
+  if (names) { Object.assign(sources, names.sources); layers.push(...names.layers); } // directly above the basemap, under everything of ours
 
   (cfg?.groups || []).forEach(g => {
     const vis = isOn(g, saved) ? 'visible' : 'none';
@@ -363,7 +413,7 @@ export function _buildStyle(cfg, fileTexts, saved, me, sel) {
     'circle-radius': ['interpolate', ['exponential', 2], ['zoom'], 0, ['get', 'r0'], 24, ['*', ['get', 'r0'], 16777216]],
     'circle-color': '#0a84ff', 'circle-opacity': 0.14, 'circle-stroke-color': '#0a84ff', 'circle-stroke-width': 1, 'circle-pitch-scale': 'map' } });
   layers.push({ id: 'me-dot', type: 'circle', source: 'me', paint: { 'circle-radius': 8, 'circle-color': '#0a84ff', 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 3 } });
-  return { style: { version: 8, sources, layers }, info, labels };
+  return { style: Object.assign({ version: 8, sources, layers }, names?.extra), info, labels };
 }
 
 // ---------- features fetched for the visible area (WFS, ArcGIS feature layers) ----------
@@ -537,10 +587,10 @@ function renderJob() {
   const c = _centre(h.geometry);
   if (c) row.append(btn('Map', 'primary', () => jumpToMap(c)));
   // Emails: the job's Emails folder as a list in the document viewer (not on restricted devices: see html[data-restricted]).
-  // Folder: the whole job folder to browse. Both buttons are wide, Emails then Folder, above Navigate.
+  // Folder: the whole job folder to browse. Side by side, Folder on the left, above Navigate.
   if (!document.documentElement.dataset.restricted) {
-    row.append(btn('Emails', 'primary mp-emails', () => window.dispatchEvent(new CustomEvent('job-emails-open', { detail: { job } }))));
     row.append(btn('Folder', 'primary mp-folder', () => window.dispatchEvent(new CustomEvent('job-folder-open', { detail: { job } }))));
+    row.append(btn('Emails', 'primary mp-emails', () => window.dispatchEvent(new CustomEvent('job-emails-open', { detail: { job } }))));
   }
   if (c) {
     if (document.documentElement.dataset.nav) row.append(btn('Navigate', 'primary mp-nav', () => window.dispatchEvent(new CustomEvent('job-navigate', { detail: { lat: c[1], lon: c[0], label: h.value || h.name } })))); // Rust opens the phone's navigation app (nav.rs); it sets data-nav on phones only
@@ -634,11 +684,79 @@ function wirePanel() {
   if (window.ResizeObserver) new ResizeObserver(() => $('tab-maps').style.setProperty('--panel-h', $('map-panel').offsetHeight + 'px')).observe($('map-panel'));
 }
 
+// ---------- job search: the button at the top right opens a box that searches the `label` of the jobs in jobs.geojson ----------
+let picked = 0; // counts search picks, so a late location fix does not pull the map away from the job just picked
+function showSearch(on) {
+  const box = $('map-search-box'), b = $('map-search-btn'), input = $('map-search-input');
+  if (!box || box.hidden !== on) return;
+  if (on) closePanel();
+  box.hidden = !on;
+  b.setAttribute('aria-expanded', String(on));
+  b.setAttribute('aria-label', on ? 'Close search' : 'Search jobs');
+  input.value = ''; $('map-search-results').replaceChildren();
+  if (on) input.focus(); else input.blur();
+}
+function renderSearch() {
+  const q = $('map-search-input').value, found = _searchJobs(files, q);
+  const item = (child) => { const li = document.createElement('li'); li.append(child); return li; };
+  const rows = (found || []).map(x => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.textContent = x.label; b.onclick = () => pickJob(x);
+    return item(b);
+  });
+  if (q.trim() && !rows.length) rows.push(item(found ? 'No jobs match' : 'The job list has not loaded yet'));
+  $('map-search-results').replaceChildren(...rows);
+  $('map-search-results').scrollTop = 0;
+}
+/** Goes to the job and opens the same panel as a tap on it. */
+function pickJob(x) {
+  showSearch(false);
+  picked++;
+  const rank = h => (labelOf(h.props) === x.label ? 2 : 0) + (h.geometry?.type === 'Point' ? 1 : 0);
+  let list = x.job ? _tabNames(_jobHits(config, files, x.job).sort((a, b) => rank(b) - rank(a))) : [];
+  if (!list.length) list = [{ name: 'Job', value: x.label, props: x.props, geometry: x.geometry, tab: x.label }];
+  openPanel(list, null);
+  const c = _centre(x.geometry);
+  if (c) { pendingFocus = { lon: c[0], lat: c[1] }; applyFocus(); }
+}
+function wireSearch() {
+  const b = $('map-search-btn'); if (!b) return;
+  b.addEventListener('click', () => showSearch($('map-search-box').hidden));
+  $('map-search-input').addEventListener('input', renderSearch);
+  $('map-search-input').addEventListener('keydown', e => {
+    if (e.key === 'Escape') showSearch(false);
+    if (e.key === 'Enter') $('map-search-results').querySelector('button')?.click();
+  });
+}
+
 // ---------- map ----------
+let nameStyle = null, nameUrl = ''; // the loaded labels style, and the URL it was (or is being) loaded from
+/** Fetches `basemap.labels` when it is new or last failed, then redraws the map with it. Without it (offline, bad key) the map works as before. */
+async function loadNames() {
+  const url = resolve(config?.basemap?.labels || '', config?.keys);
+  if (url === nameUrl) return;
+  nameUrl = url; nameStyle = null; setNote('Place names', '');
+  if (!url) return;
+  try {
+    const r = await fetch(url);
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const next = _labelStyle(await r.json(), url);
+    if (url !== nameUrl) return; // layers.json changed while this was loading
+    nameStyle = next;
+    if (!map) return;
+    built = _buildStyle(config, files, groupsOn(), meFC, selFC, nameStyle);
+    map.setStyle(built.style, { diff: false }); // a full reload, so style.load fires and the fetched layers and pictures come back
+  } catch (e) {
+    if (url !== nameUrl) return;
+    nameUrl = ''; // try again next time (back online, or the Map tab opened again)
+    setNote('Place names', 'could not load: ' + e.message);
+  }
+}
 function applyConfig() {
   const saved = groupsOn();
   closePanel();
-  built = _buildStyle(config, files, saved, meFC, selFC);
+  loadNames(); // (first: drops the old names at once if the setting changed)
+  built = _buildStyle(config, files, saved, meFC, selFC, nameStyle);
   if (map) map.setStyle(built.style);
   renderChips();
 }
@@ -804,7 +922,8 @@ if (typeof window !== 'undefined') {
 }
 function locate(centre) {
   geo_start();
-  const go = f => { showMe(f); if (centre) map.easeTo({ center: [f.lon, f.lat], zoom: Math.max(map.getZoom(), 17), duration: 600 }); };
+  const at = picked;
+  const go = f => { showMe(f); if (centre && at === picked) map.easeTo({ center: [f.lon, f.lat], zoom: Math.max(map.getZoom(), 17), duration: 600 }); };
   const f = geo_last();
   if (f) return go(f);
   geo_current(15000, 30000).then(([lat, lon, , acc]) => go({ lat, lon, acc }), e => { locText = 'Could not get your location: ' + e; renderNote(); });
@@ -813,8 +932,9 @@ function locate(centre) {
 export function map_shown() {
   const ml = window.maplibregl, box = $('map');
   if (!ml) { box.textContent = 'The map library did not load. Check your connection and reload.'; return; }
+  loadNames();
   if (!map) {
-    built = _buildStyle(config, files, groupsOn(), meFC, selFC);
+    built = _buildStyle(config, files, groupsOn(), meFC, selFC, nameStyle);
     // No zoom buttons and no rotation: pinch / double-tap / scroll to zoom, drag to pan, north always up.
     try {
       map = new ml.Map({ container: box, style: built.style, center: [173, -41], zoom: 4.5, attributionControl: false,
@@ -835,12 +955,14 @@ export function map_shown() {
     map.on('style.load', refreshAll);
     map.on('style.load', () => { imageKeys.clear(); ensureImages(); }); // a new style forgets the pictures added to the old one
     map.on('click', e => {
+      showSearch(false);
       const ids = (built?.info || []).filter(i => i.def.popup !== false).flatMap(i => i.ids).filter(id => !id.endsWith(':raster') && map.getLayer(id));
       const list = ids.length ? _hits(map.queryRenderedFeatures([[e.point.x - 10, e.point.y - 10], [e.point.x + 10, e.point.y + 10]], { layers: ids }), built.info) : [];
       if (list.length) { openPanel(list, e.point); list.forEach(completeMark); } else closePanel(); // tapping empty map dismisses the panel
     });
     $('map-locate').addEventListener('click', () => locate(true));
     wirePanel();
+    wireSearch();
     renderChips();
     if (!config) { locText = 'Map layers load from Dropbox after sign-in'; renderNote(); }
     locate(!pendingFocus);
@@ -851,6 +973,7 @@ export function map_shown() {
 
 if (typeof window !== 'undefined' && typeof document !== 'undefined') {
   window.addEventListener('job-open', e => open_job(e.detail));
+  window.addEventListener('online', () => { if (map) loadNames(); });
   // leaving for another tab closes the panel (except when the panel itself sent us to the map)
-  document.addEventListener('click', e => { if (e.target.closest?.('#bottom button') && !keepPanel && hits.length) closePanel(); }, true);
+  document.addEventListener('click', e => { if (!e.target.closest?.('#bottom button')) return; showSearch(false); if (!keepPanel && hits.length) closePanel(); }, true);
 }

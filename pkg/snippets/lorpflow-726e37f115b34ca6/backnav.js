@@ -12,15 +12,17 @@ const OVERLAYS = [
   { id: 'scan', close: 'scan-cancel' },
   { id: 'live', close: 'live-done' },
   { id: 'docs', close: 'docs-back' },
+  { id: 'map-search-box', close: 'map-search-btn' },
   { id: 'map-panel', close: 'map-panel-close' },
+  { id: 'dbx-up', close: 'dbx-up', tab: 'dropbox' }, // inside a folder (or a search) on the Dropbox tab: only while that tab is showing
 ];
-const TABS = ['sched', 'photos', 'form', 'maps', 'settings'];
+const TABS = ['sched', 'photos', 'form', 'maps', 'dropbox', 'settings'];
 
 let ignore = 0;      // popstate events caused by this module's own history.back(): not acted on
 let restoring = false; // a tab button pressed by this module (Back), which must not add a step
 
 const el = id => document.getElementById(id);
-const open = () => OVERLAYS.filter(o => { const e = el(o.id); return e && !e.hidden; });
+const open = () => OVERLAYS.filter(o => { const e = el(o.id); return e && !e.hidden && (!o.tab || o.tab === currentTab()); });
 const currentTab = () => TABS.find(t => { const e = el('tab-' + t); return e && !e.hidden; }) || TABS[0];
 const here = () => ({ lf: 1, tab: currentTab(), n: open().length });
 const depth = () => (history.state && history.state.lf ? history.state.n : 0);
@@ -65,7 +67,8 @@ export function back_nav_init() {
   nav?.addEventListener('click', () => {
     if (restoring) return;
     const tab = currentTab();
-    if (open().length === 0 && (!history.state || history.state.tab !== tab)) history.pushState({ ...here(), n: 0 }, '');
+    if (!open().some(o => !o.tab) && (!history.state || history.state.tab !== tab)) history.pushState({ ...here(), n: 0 }, '');
+    sync(); // (a tab that was left inside a folder gets its step back)
   });
   const watch = new MutationObserver(sync);
   for (const o of OVERLAYS) { const e = el(o.id); if (e) watch.observe(e, { attributes: true, attributeFilter: ['hidden'] }); }
