@@ -1,7 +1,7 @@
 // Reads TIFF files off the main thread (browsers other than Safari cannot draw them). Used by docmedia.js; the decoder (utif2 + pako) is in vendor/utif/.
 // Messages: {open: bytes, base} -> {pages}; {page: n} -> {bmp, width, height}. A failure -> {error}. One page is decoded at a time and handed back as a BMP,
 // which every browser can show. Big scans are shrunk to MAX_OUT pixels, so a phone can hold them.
-const MAX_OUT = 18e6, MAX_IN = 140e6;
+const MAX_OUT = 18e6, MAX_IN = 140e6, MAX_IN_FULL = 45e6; // FULL: colour and grey pages, unpacked to 4 bytes a pixel
 let buf = null, ifds = [], pages = [];
 
 const tag = (p, t, d) => (p['t' + t] ? p['t' + t][0] : d);
@@ -19,11 +19,12 @@ function open(bytes) {
 /** Page `n` as BMP bytes: 8-bit grey for black-and-white and grey scans, 24-bit for colour; shrunk by averaging and turned the way it says. */
 function page(n) {
   const p = pages[n], w = tag(p, 256), h = tag(p, 257);
-  if (w * h > MAX_IN) throw new Error(`the page is ${w} × ${h}, too big for a phone`);
+  const photo = tag(p, 262, 0), grey = photo < 2;
+  const bilevel = grey && tag(p, 258, 1) === 1 && tag(p, 277, 1) === 1; // most scanned plans: read the bits directly, 1/32 of the memory
+  if (w * h > (bilevel ? MAX_IN : MAX_IN_FULL)) throw new Error(`the page is ${w} × ${h}, too big for a phone`);
   self.UTIF.decodeImage(buf, p, ifds);
   if (!p.data?.length) throw new Error('this kind of TIFF is not supported');
-  const photo = tag(p, 262, 0), grey = photo < 2, data = p.data;
-  const bilevel = grey && tag(p, 258, 1) === 1 && tag(p, 277, 1) === 1; // most scanned plans: read the bits directly, 1/32 of the memory
+  const data = p.data;
   const rgba = bilevel ? null : self.UTIF.toRGBA8(p);
   const channels = grey ? 1 : 3, rowIn = Math.ceil(w / 8), white = photo === 1 ? 1 : 0;
   const k = Math.max(1, Math.ceil(Math.sqrt(w * h / MAX_OUT)));

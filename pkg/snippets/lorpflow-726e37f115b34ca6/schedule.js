@@ -33,7 +33,7 @@ export function _pickSchedule(names) {
 const TAGS = new Set(['DIV', 'TABLE', 'COLGROUP', 'COL', 'TBODY', 'THEAD', 'TFOOT', 'TR', 'TD', 'TH', 'BUTTON', 'UL', 'LI', 'I', 'B', 'STRONG', 'EM', 'U', 'S', 'SPAN', 'BR', 'P']);
 const DROP = new Set(['SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'EMBED', 'LINK', 'META', 'SVG', 'MATH', 'TEMPLATE', 'IMG', 'VIDEO', 'AUDIO', 'FORM', 'INPUT', 'TEXTAREA', 'SELECT', 'BASE', 'NOSCRIPT']);
 const JOB_ATTRS = ['data-job', 'data-raw', 'data-date', 'data-week', 'data-cell', 'data-location', 'data-task', 'data-struck'];
-const safeStyle = v => (/url\s*\(|expression|@import|javascript:|behavior|-moz-binding|\\/i.test(v) ? '' : v);
+const safeStyle = v => (/url\s*\(|image-set\s*\(|expression|@import|javascript:|behavior|-moz-binding|\\/i.test(v) ? '' : v);
 
 /** Copies the allowed part of a node tree: known table/text tags only, a few attributes, no scripts, no event handlers, no links, nothing that loads from the network. */
 export function _clean(node, doc = document) {

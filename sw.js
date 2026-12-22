@@ -4,7 +4,7 @@
 // deploy is a new service worker; it fetches ONLY the files whose fingerprint changed (the others are copied from the old cache), checks each
 // download against its fingerprint, and waits. The page offers "Update" (pwa.js); the old version keeps running until then, so nothing changes under
 // a form that is half filled in. Dropbox, map tiles and other sites are never cached here (the synced Dropbox files live in the encrypted vault).
-const VERSION = '62b1d48877d9637b';
+const VERSION = '75e5333ea8faf075';
 const FILES = {
   "icons/apple-touch-icon.png": "1cd711ea7ff14262",
   "icons/favicon-32.png": "fa9f71dc17a7a279",
@@ -14,8 +14,8 @@ const FILES = {
   "icons/maskable-512.png": "b6afadfa4f5d9ce8",
   "index.html": "658b923f2a72f310",
   "manifest.webmanifest": "4725c7464e3964ec",
-  "pkg/lorpflow.js": "43b065c432a6afbb",
-  "pkg/lorpflow_bg.wasm": "1b47d84dd7704497",
+  "pkg/lorpflow.js": "e8265ae1a4168417",
+  "pkg/lorpflow_bg.wasm": "c8455d878e2aa049",
   "pkg/snippets/lorpflow-726e37f115b34ca6/avd.js": "dd4b332684108f04",
   "pkg/snippets/lorpflow-726e37f115b34ca6/backnav.js": "44e0c3d4e5acdb10",
   "pkg/snippets/lorpflow-726e37f115b34ca6/compass.js": "aa9096af04f36aab",
@@ -35,8 +35,7 @@ const FILES = {
   "pkg/snippets/lorpflow-726e37f115b34ca6/pwa.js": "68e8d3d7aa3c8b00",
   "pkg/snippets/lorpflow-726e37f115b34ca6/regname.js": "6687067faf5efd6b",
   "pkg/snippets/lorpflow-726e37f115b34ca6/scan.js": "6b86055c4e54ebda",
-  "pkg/snippets/lorpflow-726e37f115b34ca6/schedule.js": "15b3d0a399e8b43e",
-  "pkg/snippets/lorpflow-726e37f115b34ca6/sheets.js": "b0f7451e6eb1a6a5",
+  "pkg/snippets/lorpflow-726e37f115b34ca6/schedule.js": "b1526d24b99e3221",
   "pkg/snippets/lorpflow-726e37f115b34ca6/src/avd.js": "dd4b332684108f04",
   "pkg/snippets/lorpflow-726e37f115b34ca6/src/backnav.js": "44e0c3d4e5acdb10",
   "pkg/snippets/lorpflow-726e37f115b34ca6/src/compass.js": "aa9096af04f36aab",
@@ -55,12 +54,11 @@ const FILES = {
   "pkg/snippets/lorpflow-726e37f115b34ca6/src/pwa.js": "68e8d3d7aa3c8b00",
   "pkg/snippets/lorpflow-726e37f115b34ca6/src/regname.js": "6687067faf5efd6b",
   "pkg/snippets/lorpflow-726e37f115b34ca6/src/scan.js": "6b86055c4e54ebda",
-  "pkg/snippets/lorpflow-726e37f115b34ca6/src/schedule.js": "15b3d0a399e8b43e",
-  "pkg/snippets/lorpflow-726e37f115b34ca6/src/sheets.js": "b0f7451e6eb1a6a5",
-  "pkg/snippets/lorpflow-726e37f115b34ca6/src/tiffworker.js": "853dad6b0c77aee2",
+  "pkg/snippets/lorpflow-726e37f115b34ca6/src/schedule.js": "b1526d24b99e3221",
+  "pkg/snippets/lorpflow-726e37f115b34ca6/src/tiffworker.js": "472078ae6bae3e51",
   "pkg/snippets/lorpflow-726e37f115b34ca6/src/vault.js": "51ba77a52e4b79f6",
   "pkg/snippets/lorpflow-726e37f115b34ca6/src/xform.js": "639e84c9fad2fd4c",
-  "pkg/snippets/lorpflow-726e37f115b34ca6/tiffworker.js": "853dad6b0c77aee2",
+  "pkg/snippets/lorpflow-726e37f115b34ca6/tiffworker.js": "472078ae6bae3e51",
   "pkg/snippets/lorpflow-726e37f115b34ca6/vault.js": "51ba77a52e4b79f6",
   "pkg/snippets/lorpflow-726e37f115b34ca6/xform.js": "639e84c9fad2fd4c",
   "vendor/libredwg/dist/libredwg-web.js": "b899f620c5a095cb",
