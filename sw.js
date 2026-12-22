@@ -4,7 +4,7 @@
 // deploy is a new service worker; it fetches ONLY the files whose fingerprint changed (the others are copied from the old cache), checks each
 // download against its fingerprint, and waits. The page offers "Update" (pwa.js); the old version keeps running until then, so nothing changes under
 // a form that is half filled in. Dropbox, map tiles and other sites are never cached here (the synced Dropbox files live in the encrypted vault).
-const VERSION = '75e5333ea8faf075';
+const VERSION = 'b53505de047a4569';
 const FILES = {
   "icons/apple-touch-icon.png": "1cd711ea7ff14262",
   "icons/favicon-32.png": "fa9f71dc17a7a279",
@@ -32,7 +32,7 @@ const FILES = {
   "pkg/snippets/lorpflow-726e37f115b34ca6/mjf.js": "4882742d0ea6f28b",
   "pkg/snippets/lorpflow-726e37f115b34ca6/pdfview.js": "64f13c800852aa0d",
   "pkg/snippets/lorpflow-726e37f115b34ca6/photojob.js": "8bf22c5104f365c2",
-  "pkg/snippets/lorpflow-726e37f115b34ca6/pwa.js": "68e8d3d7aa3c8b00",
+  "pkg/snippets/lorpflow-726e37f115b34ca6/pwa.js": "067091287314bd9e",
   "pkg/snippets/lorpflow-726e37f115b34ca6/regname.js": "6687067faf5efd6b",
   "pkg/snippets/lorpflow-726e37f115b34ca6/scan.js": "6b86055c4e54ebda",
   "pkg/snippets/lorpflow-726e37f115b34ca6/schedule.js": "b1526d24b99e3221",
@@ -51,7 +51,7 @@ const FILES = {
   "pkg/snippets/lorpflow-726e37f115b34ca6/src/mjf.js": "4882742d0ea6f28b",
   "pkg/snippets/lorpflow-726e37f115b34ca6/src/pdfview.js": "64f13c800852aa0d",
   "pkg/snippets/lorpflow-726e37f115b34ca6/src/photojob.js": "8bf22c5104f365c2",
-  "pkg/snippets/lorpflow-726e37f115b34ca6/src/pwa.js": "68e8d3d7aa3c8b00",
+  "pkg/snippets/lorpflow-726e37f115b34ca6/src/pwa.js": "067091287314bd9e",
   "pkg/snippets/lorpflow-726e37f115b34ca6/src/regname.js": "6687067faf5efd6b",
   "pkg/snippets/lorpflow-726e37f115b34ca6/src/scan.js": "6b86055c4e54ebda",
   "pkg/snippets/lorpflow-726e37f115b34ca6/src/schedule.js": "b1526d24b99e3221",
@@ -89,7 +89,7 @@ const FILES = {
   "vendor/pdfjs/wasm/openjpeg.wasm": "e86aa0b269bcfe42",
   "vendor/pdfjs/wasm/openjpeg_nowasm_fallback.js": "fe856503c00dfaff",
   "vendor/pdfjs/wasm/qcms_bg.wasm": "ba07e09daac74f5e",
-  "vendor/utif/UTIF.js": "e7a82784f096c789",
+  "vendor/utif/UTIF.js": "7dcc25d4d8fa07aa",
   "vendor/utif/pako_inflate.min.js": "20409a8f461b3852"
 };
 

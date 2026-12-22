@@ -41,10 +41,9 @@ export function register_sw() {
   navigator.serviceWorker.register('sw.js').then(reg => {
     const offer = w => offer_update(() => { applying = true; w.postMessage('skip-waiting'); });
     if (reg.waiting && navigator.serviceWorker.controller) offer(reg.waiting);
-    reg.addEventListener('updatefound', () => {
-      const w = reg.installing;
-      if (w) w.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) offer(w); });
-    });
+    const watch = w => w?.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) offer(w); });
+    watch(reg.installing); // a download that started before we were listening
+    reg.addEventListener('updatefound', () => watch(reg.installing));
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden && Date.now() - lastCheck > CHECK_MS) { lastCheck = Date.now(); reg.update().catch(() => {}); }
     });
