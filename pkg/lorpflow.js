@@ -11,6 +11,7 @@ import { photo_jobs_set, photo_jobs_status } from './snippets/lorpflow-726e37f11
 import { install_prompt } from './snippets/lorpflow-726e37f115b34ca6/src/pwa.js';
 import { ask_username } from './snippets/lorpflow-726e37f115b34ca6/src/regname.js';
 import { sleep } from './snippets/lorpflow-726e37f115b34ca6/src/scan.js';
+import { sheets_check } from './snippets/lorpflow-726e37f115b34ca6/src/sheets.js';
 import { blob_del, blob_get, blob_put, vault_del, vault_load_all, vault_put } from './snippets/lorpflow-726e37f115b34ca6/src/vault.js';
 import { blob_url } from './snippets/lorpflow-726e37f115b34ca6/src/xform.js';
 import * as import1 from "./snippets/lorpflow-726e37f115b34ca6/inline0.js"
@@ -150,6 +151,10 @@ function __wbg_get_imports() {
             getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 1, len1, true);
             getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 0, ptr1, true);
         },
+        __wbg_confirm_386a15f7129fded4: function() { return handleError(function (arg0, arg1, arg2) {
+            const ret = arg0.confirm(getStringFromWasm0(arg1, arg2));
+            return ret;
+        }, arguments); },
         __wbg_createElement_de4a31ed2fb252be: function() { return handleError(function (arg0, arg1, arg2) {
             const ret = arg0.createElement(getStringFromWasm0(arg1, arg2));
             return ret;
@@ -646,6 +651,10 @@ function __wbg_get_imports() {
         __wbg_set_value_cb7e77c93a95e491: function(arg0, arg1, arg2) {
             arg0.value = getStringFromWasm0(arg1, arg2);
         },
+        __wbg_sheets_check_2563eb9640014085: function() { return handleError(function (arg0, arg1) {
+            const ret = sheets_check(getStringFromWasm0(arg0, arg1));
+            return ret;
+        }, arguments); },
         __wbg_size_9d1084e29743663c: function(arg0) {
             const ret = arg0.size;
             return ret;

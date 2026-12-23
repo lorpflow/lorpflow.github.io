@@ -5,10 +5,9 @@
 //   view.fit(); view.zoomBy(2); view.setLayerVisible('Pegs', false); view.layers(); view.destroy();
 //
 // The DWG itself is read by LibreDWG (WebAssembly, GPL-3: see web/vendor/libredwg/LICENSE.txt). Its own "to SVG" converter stops at the first thing it does not
-// know (a table, in the test drawing), so the drawing is built here instead, entity by entity: an entity that cannot be drawn is counted in `scene.skipped` and
-// the rest is still shown. What is drawn: lines, polylines (with arcs), circles, arcs, ellipses, splines, solids, 3D faces, points, text and multi-line text, blocks
-// (inserted, with arrays), dimensions (through the block AutoCAD keeps for each), and solid hatches. What is not: line types (all lines are solid), line weights,
-// pattern hatches (their outline is drawn), 3D (everything is flattened onto the plan), paper space layouts and viewports, images, tables, multileaders.
+// know, so the drawing is built here entity by entity: one that cannot be drawn is counted in `scene.skipped` and the rest is still shown. Drawn in AutoCAD's
+// draw order, model space only, with line types and weights, hatch patterns, wipeouts, tables and leaders. Not drawn: 3D solids and regions, meshes, paper
+// space layouts and viewports, the pictures in image references (their frames are). Everything is flattened onto the plan.
 // Colours are the AutoCAD colour numbers on a white page (white / very light colours are darkened so they can be seen).
 
 // ---------- loading the library ----------
@@ -34,6 +33,7 @@ function read({ ld, types }, u8) {
     dwg = ld.dwg_read_data(buf, types.DWG);
     if (!dwg) throw new Error('This drawing could not be read.');
     db = ld.convert(dwg);
+    try { db.drawOrder = _drawOrder(ld, dwg); } catch { /* drawn in the order saved */ }
     try { version = ld.dwg_get_version_type(dwg)?.description || ''; } catch { /* not needed */ }
   } finally { if (dwg) try { ld.dwg_free(dwg); } catch { /* already gone */ } }
   const scene = _scene(db);
@@ -81,6 +81,24 @@ export async function dwg_open(bytes) {
   return read(await lib(), u8); // no worker (or it could not start the library): on the page itself
 }
 
+/** AutoCAD's DRAWORDER, from the SORTENTSTABLE objects (type 715): entity handle -> the handle it is sorted as. The converter does not give these. */
+export function _drawOrder(ld, dwg) {
+  const order = new Map(), n = ld.dwg_get_num_objects(dwg);
+  for (let i = 0; i < n; i++) {
+    const o = ld.dwg_get_object(dwg, i);
+    if (!o || ld.dwg_object_get_fixedtype(o) !== 715) continue;
+    const t = ld.dwg_object_to_object_tio(o), num = ld.dwg_dynapi_entity_data(t, 'num_ents');
+    if (!num) continue;
+    const refs = k => ld.dwg_ptr_to_object_ref_array(ld.dwg_dynapi_entity_data(t, k), num);
+    const ents = refs('ents'), keys = refs('sort_ents');
+    ents.forEach((r, j) => {
+      const key = Number(keys[j]?.absolute_ref || keys[j]?.handleref?.value || 0);
+      if (r?.absolute_ref && key) order.set(r.absolute_ref.toString(16).toUpperCase(), key);
+    });
+  }
+  return order;
+}
+
 // ---------- colours ----------
 const HEX = n => '#' + [n >> 16 & 255, n >> 8 & 255, n & 255].map(v => v.toString(16).padStart(2, '0')).join('');
 function aciRgb(i) {
@@ -91,14 +109,14 @@ function aciRgb(i) {
   const f = n => { const kk = (n + hue / 60) % 6; return Math.max(0, Math.min(1, Math.min(kk, 4 - kk))); };  // HSV -> RGB with S = sat, V = v
   return [f(5), f(3), f(1)].map(c => Math.floor(v * (1 - sat * c)));
 }
+const onWhite = (r, g, b) => { const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255, k = lum > 0.5 ? 0.5 / lum : 1; return HEX(Math.floor(r * k) << 16 | Math.floor(g * k) << 8 | Math.floor(b * k)); };
+/** A true colour (0xRRGGBB) on the white page: white is black, as colour 7 is. */
+export const _rgbHex = c => (c === 0xffffff ? '#000000' : onWhite(c >> 16 & 255, c >> 8 & 255, c & 255));
 /** The colour a drawing colour number is drawn in on a white page: 7 (white / black) is black, and very light colours are darkened so they can be seen. */
 export function _aciHex(i) {
   const n = Math.abs(i);
   if (n === 7) return '#000000';
-  let [r, g, b] = aciRgb(n);
-  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-  if (lum > 0.5) { const k = 0.5 / lum; [r, g, b] = [r, g, b].map(c => Math.floor(c * k)); }
-  return HEX(r << 16 | g << 8 | b);
+  return onWhite(...aciRgb(n));
 }
 
 // ---------- geometry helpers ----------
@@ -179,7 +197,7 @@ export function _bspline(deg, knots, pts) {
 /** The words of a TEXT / MTEXT string without the formatting codes (\P is a line break, {\fArial;..} is dropped, %%d is a degree sign ...). */
 export function _plain(s) {
   if (typeof s !== 'string') return [''];
-  const t = s.replace(/\\U\+([0-9A-Fa-f]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16)))
+  const t = s.replace(/\\p[xilqt][^;]*;/g, '').replace(/\\U\+([0-9A-Fa-f]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16)))
     .replace(/%%[dD]/g, '°').replace(/%%[pP]/g, '±').replace(/%%[cC]/g, '⌀').replace(/%%%/g, '%')
     .replace(/\\\\/g, '\u0001').replace(/\\\{/g, '\u0002').replace(/\\\}/g, '\u0003')   // an escaped backslash, { and } are kept as they are
     .replace(/\\[Pp]/g, '\n').replace(/\\~/g, ' ')
@@ -189,8 +207,61 @@ export function _plain(s) {
   return t.split('\n');
 }
 
+// ---------- line weights, line types, hatch patterns ----------
+const LW = [0, 5, 9, 13, 15, 18, 20, 25, 30, 35, 40, 50, 53, 60, 70, 80, 90, 100, 106, 120, 140, 158, 200, 211]; // hundredths of a mm, as a DWG numbers them
+const lwPx = code => Math.min(8, Math.max(1, (LW[code] ?? 25) * 0.0378));
+/** A line type as canvas dashes [dash, gap, ...] in drawing units (a dot is a dash of 0), or null for a solid line. */
+export function _dashes(pattern) {
+  const out = [];
+  for (const { elementLength: n } of pattern || []) {
+    const gap = n < 0;
+    if (!out.length && gap) continue;
+    if ((out.length % 2 === 1) === gap) out.push(Math.abs(n)); else out[out.length - 1] += Math.abs(n);
+  }
+  if (out.length % 2) out.push(0);
+  return out.some((v, i) => i % 2 && v > 0) ? out : null;
+}
+/** The strokes of a pattern hatch, [x0, y0, x1, y1, ...], clipped to `loops` (even-odd); null if there would be more than `max`. */
+export function _hatchLines(loops, defs, max = 6000) {
+  const out = [];
+  for (const d of defs) {
+    const c = Math.cos(d.angle), sn = Math.sin(d.angle), { x: ox, y: oy } = d.offset, { x: bx, y: by } = d.base;
+    const gap = oy * c - ox * sn, along = ox * c + oy * sn; // across and along the lines, from one line to the next
+    if (!finite(gap, along, bx, by) || Math.abs(gap) < 1e-9) continue;
+    let lo = Infinity, hi = -Infinity;
+    const local = loops.map(l => { const q = []; for (let i = 0; i < l.length; i += 2) { const x = l[i] - bx, y = l[i + 1] - by, v = y * c - x * sn; q.push(x * c + y * sn, v); lo = Math.min(lo, v); hi = Math.max(hi, v); } return q; });
+    const k0 = Math.ceil(Math.min(lo / gap, hi / gap)), k1 = Math.floor(Math.max(lo / gap, hi / gap));
+    if (!(k1 - k0 <= max)) return null;
+    const dashes = d.dashLengths || [], period = dashes.reduce((a, n) => a + Math.abs(n), 0);
+    const emit = (u0, u1, v) => out.push(bx + u0 * c - v * sn, by + u0 * sn + v * c, bx + u1 * c - v * sn, by + u1 * sn + v * c);
+    for (let k = k0; k <= k1; k++) {
+      const v = k * gap, cuts = [];
+      for (const q of local) for (let i = 0; i < q.length; i += 2) {
+        const j = (i + 2) % q.length;
+        if ((q[i + 1] > v) !== (q[j + 1] > v)) cuts.push(q[i] + (v - q[i + 1]) / (q[j + 1] - q[i + 1]) * (q[j] - q[i]));
+      }
+      cuts.sort((a, b) => a - b);
+      for (let i = 0; i + 1 < cuts.length; i += 2) {
+        const a = cuts[i], b = cuts[i + 1];
+        if (!period) emit(a, b, v);
+        else {
+          if ((b - a) / period * dashes.length > max) return null;
+          let u = k * along + Math.floor((a - k * along) / period) * period;
+          while (u < b) for (const n of dashes) {
+            const end = u + Math.abs(n);
+            if (n >= 0 && end >= a && u <= b) emit(Math.max(u, a), Math.min(Math.max(end, u + period * 0.01), b), v);
+            u = end;
+          }
+        }
+        if (out.length > max * 4) return null;
+      }
+    }
+  }
+  return out;
+}
+
 // ---------- the scene ----------
-const KINDS = { STROKE: 0, FILL: 1, TEXT: 2, POINT: 3 };
+const KINDS = { STROKE: 0, FILL: 1, TEXT: 2, POINT: 3, LINES: 4, ENDLESS: 5 };
 /**
  * Turns the library's database into what is drawn: { items, layers, bounds, skipped, count }.
  * items: { k: kind, layer, color, b: [minx, miny, maxx, maxy], ... } in drawing coordinates, blocks already placed.
@@ -198,7 +269,10 @@ const KINDS = { STROKE: 0, FILL: 1, TEXT: 2, POINT: 3 };
  */
 export function _scene(db) {
   const layerList = (db?.tables?.LAYER?.entries || []).map(l => ({ name: String(l.name), aci: Number.isFinite(l.colorIndex) ? l.colorIndex : 7, visible: !(l.off || l.frozen || l.colorIndex < 0) }));
-  const layers = new Map(layerList.map(l => [l.name, { ...l, color: _aciHex(l.aci) }]));
+  const layers = new Map(layerList.map((l, i) => {
+    const t = db.tables.LAYER.entries[i], rgb = !(l.aci >= 1 && l.aci <= 255) && Number.isFinite(t.color); // a true-colour layer
+    return [l.name, { ...l, ltype: t.lineType, lw: t.lineweight, color: rgb ? _rgbHex(t.color) : _aciHex(l.aci) }];
+  }));
   const blocks = new Map((db?.tables?.BLOCK_RECORD?.entries || []).map(b => [String(b.name).toUpperCase(), b]));
   const items = [], skipped = {};
   let count = 0;
@@ -218,22 +292,43 @@ export function _scene(db) {
   const place = (M, pts) => { const out = new Array(pts.length); for (let i = 0; i < pts.length; i += 2) { const [x, y] = apply(M, pts[i], pts[i + 1]); out[i] = x; out[i + 1] = y; } return out; };
 
   // ctx: { layer, color } of the block insert being drawn (what "layer 0" and "by block" mean inside it), depth: how many blocks deep
-  const entity = (e, M, ctx, depth) => {
+  const ltypes = new Map((db?.tables?.LTYPE?.entries || []).map(t => [String(t.name).toUpperCase(), _dashes(t.pattern)]));
+  const byHandle = new Map((db?.tables?.BLOCK_RECORD?.entries || []).map(b => [b.handle, b]));
+  const ltScale = db?.header?.LTSCALE > 0 ? db.header.LTSCALE : 1, arrow = (db?.header?.DIMASZ || 2.5) * (db?.header?.DIMSCALE || 1);
+  const order = db?.drawOrder, rank = e => order.get(e.handle) ?? (parseInt(e.handle, 16) || 0);
+  const ordered = list => (order?.size ? [...list].sort((a, b) => rank(a) - rank(b)) : list);
+  // drawn mirrored when the entity's own Z axis points down (MIRROR in AutoCAD does this): its x coordinates run the other way
+  const OWN_PLANE = new Set(['CIRCLE', 'ARC', 'LWPOLYLINE', 'POLYLINE2D', 'SOLID', 'TEXT', 'ATTRIB', 'ATTDEF', 'INSERT', 'HATCH']);
+  const entity = (e, parent, ctx, depth) => {
     if (!e || e.isVisible === false) return;
     const ownLayer = e.layer === '0' && ctx.layer ? ctx.layer : String(e.layer ?? '0');
     const L = layerEntry(ownLayer);
-    const ci = e.colorIndex;
-    const color = ci === 256 || ci === undefined ? L.color : ci === 0 ? (ctx.color || L.color) : _aciHex(ci);
+    const ci = e.colorIndex, down = e.extrusionDirection?.z < 0;
+    const M = down && OWN_PLANE.has(e.type) ? _mul(parent, [-1, 0, 0, 1, 0, 0]) : parent;
+    const color = Number.isFinite(e.color) ? _rgbHex(e.color) : ci === 256 || ci === undefined ? L.color : ci === 0 ? (ctx.color || L.color) : _aciHex(ci);
     const base = { layer: ownLayer, color };
-    const P = p => place(M, p);
-    const draw = pts => { if (pts.length >= 4) { const q = P(pts); add({ k: KINDS.STROKE, ...base, p: q }, q); } };
+    const P = p => place(M, p), sc = Math.hypot(M[0], M[1]) || 1;
+    const own = String(e.lineType || 'BYLAYER').toUpperCase(), ltype = own === 'BYLAYER' ? String(L.ltype || '').toUpperCase() : own === 'BYBLOCK' ? ctx.ltype : own;
+    const code = e.lineweight === 29 || e.lineweight === undefined ? L.lw : e.lineweight === 30 ? ctx.lw : e.lineweight;
+    const inside = { layer: ownLayer, color, ltype, lw: code }; // what "by block" means inside a block placed from here
+    const dash = ltypes.get(ltype), pen = { w: lwPx(code) };
+    if (dash) pen.d = dash.map(n => n * ltScale * (e.lineTypeScale || 1) * sc);
+    const draw = (pts, more) => { if (pts.length >= 4) { const q = P(pts); add({ k: KINDS.STROKE, ...base, ...pen, ...more, p: q }, q); } };
+    const block = (blk, MM) => { for (const sub of ordered(blk.entities || [])) entity(sub, MM, inside, depth + 1); };
+    const head = (tip, from, size) => { // an arrowhead at `tip`
+      const dx = from.x - tip.x, dy = from.y - tip.y, n = Math.hypot(dx, dy);
+      if (!(n > 0 && size > 0)) return;
+      const x = tip.x + dx / n * size, y = tip.y + dy / n * size, hx = -dy / n * size / 6, hy = dx / n * size / 6;
+      const q = P([tip.x, tip.y, x + hx, y + hy, x - hx, y - hy]);
+      add({ k: KINDS.FILL, ...base, loops: [q] }, q);
+    };
     const stroke = (pts, closed) => draw(closed ? pts.concat(pts.slice(0, 2)) : pts);
     const pt = p => p && finite(p.x, p.y);
     switch (e.type) {
       case 'LINE': if (pt(e.startPoint) && pt(e.endPoint)) draw([e.startPoint.x, e.startPoint.y, e.endPoint.x, e.endPoint.y]); break;
       case 'LWPOLYLINE': {
         const v = (e.vertices || []).filter(pt);
-        draw(_poly(v, !!(e.flag & 512)));
+        draw(_poly(v, !!(e.flag & 512)), e.constantWidth > 0 ? { gw: e.constantWidth * sc } : null);
         break;
       }
       case 'POLYLINE2D': case 'POLYLINE3D': {
@@ -247,7 +342,7 @@ export function _scene(db) {
       case 'ELLIPSE': {
         const c = e.center, m = e.majorAxisEndPoint, r = e.axisRatio;
         if (!pt(c) || !pt(m) || !finite(r)) break;
-        const mx = m.x, my = m.y, nx = -my * r, ny = mx * r;
+        const mx = m.x, my = m.y, side = down ? -1 : 1, nx = -my * r * side, ny = mx * r * side;
         let a0 = Number.isFinite(e.startAngle) ? e.startAngle : 0, a1 = Number.isFinite(e.endAngle) ? e.endAngle : TAU;
         if (a1 <= a0) a1 += TAU;
         const n = Math.max(8, Math.ceil((a1 - a0) / STEP)), out = [];
@@ -281,13 +376,13 @@ export function _scene(db) {
         const p = aligned && pt(t.endPoint) && (t.endPoint.x || t.endPoint.y) ? t.endPoint : t.startPoint;
         if (!pt(p)) break;
         text(base, M, p.x, p.y, t.textHeight || 2.5, t.rotation || 0, _plain(t.text).slice(0, 1),
-          ['left', 'center', 'right', 'center', 'center', 'center'][t.halign || 0] || 'left', ['alphabetic', 'bottom', 'middle', 'top'][t.valign || 0] || 'alphabetic');
+          ['left', 'center', 'right', 'center', 'center', 'center'][t.halign || 0] || 'left', ['alphabetic', 'bottom', 'middle', 'top'][t.valign || 0] || 'alphabetic', { wf: t.xScale });
         break;
       }
       case 'MTEXT': {
         if (!pt(e.insertionPoint)) break;
         const ap = e.attachmentPoint || 1, rot = pt(e.direction) && (e.direction.x || e.direction.y) ? Math.atan2(e.direction.y, e.direction.x) : (e.rotation || 0);
-        text(base, M, e.insertionPoint.x, e.insertionPoint.y, e.textHeight || 2.5, rot, _plain(e.text), ['left', 'center', 'right'][(ap - 1) % 3], ['top', 'middle', 'bottom'][Math.floor((ap - 1) / 3)] || 'top');
+        text(base, M, e.insertionPoint.x, e.insertionPoint.y, e.textHeight || 2.5, rot, _plain(e.text), ['left', 'center', 'right'][(ap - 1) % 3], ['top', 'middle', 'bottom'][Math.floor((ap - 1) / 3)] || 'top', { wrap: e.rectWidth, spacing: e.lineSpacing });
         break;
       }
       case 'HATCH': {
@@ -315,7 +410,12 @@ export function _scene(db) {
         if (!loops.length) break;
         const placed = loops.map(P);
         if (e.solidFill) add({ k: KINDS.FILL, ...base, loops: placed }, placed.flat());
-        else for (const l of placed) add({ k: KINDS.STROKE, ...base, p: l }, l); // a patterned hatch: its outline
+        else {
+          const lines = e.definitionLines?.length ? _hatchLines(loops, e.definitionLines) : [];
+          if (lines === null) add({ k: KINDS.FILL, ...base, loops: placed, alpha: 0.25 }, placed.flat()); // too fine to draw line by line: a tint
+          else if (lines.length) { const q = P(lines); add({ k: KINDS.LINES, ...base, p: q }, q); }
+          else for (const l of placed) add({ k: KINDS.STROKE, ...base, ...pen, p: l }, l); // no pattern kept: the outline
+        }
         break;
       }
       case 'INSERT': {
@@ -324,38 +424,108 @@ export function _scene(db) {
         const bp = blk?.basePoint || { x: 0, y: 0 };
         const sx = Number.isFinite(e.xScale) && e.xScale ? e.xScale : 1, sy = Number.isFinite(e.yScale) && e.yScale ? e.yScale : 1, rot = e.rotation || 0;
         const cos = Math.cos(rot), sin = Math.sin(rot), cols = Math.max(1, e.columnCount || 1), rows = Math.max(1, e.rowCount || 1);
-        const inner = { layer: ownLayer, color };
         if (blk) {
           if (cols * rows > 10000) { skip('INSERT array too big'); }
           else for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
             const ox = c * (e.columnSpacing || 0), oy = r * (e.rowSpacing || 0);
             const T = [cos * sx, sin * sx, -sin * sy, cos * sy, e.insertionPoint.x + cos * ox - sin * oy, e.insertionPoint.y + sin * ox + cos * oy];
             const MM = _mul(M, _mul(T, [1, 0, 0, 1, -bp.x, -bp.y]));
-            for (const sub of blk.entities || []) entity(sub, MM, inner, depth + 1);
+            block(blk, MM);
           }
         } else skip('INSERT of a missing block');
-        for (const a of e.attribs || []) entity(a, M, inner, 1); // the attribute values sit in drawing coordinates, not in the block's
+        for (const a of e.attribs || []) entity(a, parent, inside, 1); // the attribute values sit in drawing coordinates, not in the block's
         break;
       }
       case 'DIMENSION': {
         const blk = e.name && blocks.get(String(e.name).toUpperCase()); // AutoCAD keeps what a dimension looks like in an anonymous block (*D3 ...)
         if (!blk || depth >= 8) { skip('DIMENSION'); break; }
-        for (const sub of blk.entities || []) entity(sub, M, { layer: ownLayer, color }, depth + 1);
+        block(blk, M);
+        break;
+      }
+      case 'WIPEOUT': { // hides what was drawn before it
+        const o = e.position, u = e.uPixel, v = e.vPixel, size = e.imageSize;
+        if (!pt(o) || !pt(u) || !pt(v) || !pt(size)) break;
+        let c = (e.clippingBoundaryPath || []).filter(pt);
+        if (c.length === 2) c = [c[0], { x: c[1].x, y: c[0].y }, c[1], { x: c[0].x, y: c[1].y }]; // a rectangle: two corners
+        if (c.length < 3) c = [{ x: -0.5, y: -0.5 }, { x: size.x - 0.5, y: -0.5 }, { x: size.x - 0.5, y: size.y - 0.5 }, { x: -0.5, y: size.y - 0.5 }];
+        const q = P(c.flatMap(p => { const a = p.x + 0.5, b = size.y - p.y - 0.5; return [o.x + u.x * a + v.x * b, o.y + u.y * a + v.y * b]; })); // the outline counts down from the top
+        add({ k: KINDS.FILL, ...base, color: '#ffffff', loops: [q] }, q);
+        break;
+      }
+      case 'ACAD_TABLE': { // AutoCAD keeps what a table looks like in an anonymous block, placed at its corner
+        const blk = byHandle.get(e.blockRecordHandle) || blocks.get(String(e.name).toUpperCase()), o = e.startPoint;
+        if (!blk || !pt(o) || depth >= 8) { skip('ACAD_TABLE'); break; }
+        block(blk, _mul(M, [1, 0, 0, 1, o.x, o.y]));
+        break;
+      }
+      case 'LEADER': {
+        const v = (e.vertices || []).filter(pt);
+        draw(v.flatMap(p => [p.x, p.y]));
+        if (e.isArrowheadEnabled && v.length > 1) head(v[0], v[1], Math.min(arrow, Math.hypot(v[1].x - v[0].x, v[1].y - v[0].y) / 2));
+        break;
+      }
+      case 'MULTILEADER': {
+        for (const sec of e.leaderSections || []) {
+          const end = sec.lastLeaderLinePointSet && pt(sec.lastLeaderLinePoint) ? sec.lastLeaderLinePoint : null, dv = sec.doglegVector;
+          for (const line of sec.leaderLines || []) {
+            const v = (line.vertices || []).filter(pt).concat(end ? [end] : []);
+            draw(v.flatMap(p => [p.x, p.y]));
+            if (v.length > 1) head(v[0], v[1], (e.arrowheadSize || arrow) * (e.contentScale || 1));
+          }
+          if (end && pt(dv) && sec.doglegLength > 0) draw([end.x, end.y, end.x + dv.x * sec.doglegLength, end.y + dv.y * sec.doglegLength]);
+        }
+        const at = e.textAnchor;
+        if (e.hasMText && pt(at)) text(base, M, at.x, at.y, e.textHeight || 2.5, e.textRotation || 0, _plain(e.textContent), ['left', 'center', 'right'][e.textAlignmentType] || 'left', 'top', { wrap: e.textWidth });
+        else if (e.hasBlock) skip('MULTILEADER block');
+        break;
+      }
+      case 'MLINE': {
+        const v = (e.vertices || []).filter(x => pt(x.vertex) && pt(x.miterDirection));
+        for (let j = 0; j < (e.numberOfLines || 0); j++) {
+          draw(v.flatMap(x => { const off = x.lines?.[j]?.segmentParams?.[0] || 0; return [x.vertex.x + x.miterDirection.x * off, x.vertex.y + x.miterDirection.y * off]; })
+            .concat(e.flags & 2 && v.length ? [v[0].vertex.x + v[0].miterDirection.x * (v[0].lines?.[j]?.segmentParams?.[0] || 0), v[0].vertex.y + v[0].miterDirection.y * (v[0].lines?.[j]?.segmentParams?.[0] || 0)] : []));
+        }
+        break;
+      }
+      case 'RAY': case 'XLINE': {
+        const o = e.firstPoint, d = e.unitDirection;
+        if (!pt(o) || !pt(d)) break;
+        const [x, y] = apply(M, o.x, o.y), dx = M[0] * d.x + M[2] * d.y, dy = M[1] * d.x + M[3] * d.y, n = Math.hypot(dx, dy);
+        if (n > 0) add({ k: KINDS.ENDLESS, ...base, ...pen, x, y, dx: dx / n, dy: dy / n, ray: e.type === 'RAY' }, [x, y]);
+        break;
+      }
+      case 'TOLERANCE': {
+        const o = e.insertionPoint;
+        if (pt(o)) text(base, M, o.x, o.y, db?.header?.DIMTXT || 2.5, 0, _plain(String(e.text).replace(/%%v/g, ' | ').replace(/\^J|\n/g, '\\P')), 'left', 'middle');
+        break;
+      }
+      case 'IMAGE': { // the picture is a separate file that does not come with the drawing: its frame is shown
+        const o = e.position, u = e.uPixel, v = e.vPixel, z = e.imageSize;
+        if (!pt(o) || !pt(u) || !pt(v) || !pt(z)) break;
+        const c = [[0, 0], [z.x, 0], [z.x, z.y], [0, z.y]].map(([a, b]) => [o.x + u.x * a + v.x * b, o.y + u.y * a + v.y * b]);
+        draw([...c, c[0], c[2]].flat());
+        draw([...c[1], ...c[3]]);
         break;
       }
       case 'VIEWPORT': break; // (paper space only)
       default: skip(String(e.type || 'unknown'));
     }
   };
-  const text = (base, M, x, y, h, rot, lines, ha, va) => {
-    const [px, py] = apply(M, x, y), sc = Math.hypot(M[0], M[1]) || 1, ang = rot + Math.atan2(M[1], M[0]);
+  const text = (base, M, x, y, h, rot, lines, ha, va, more = {}) => {
+    const [px, py] = apply(M, x, y), sc = Math.hypot(M[0], M[1]) || 1, c = Math.cos(rot), sn = Math.sin(rot);
+    let ang = Math.atan2(M[1] * c + M[3] * sn, M[0] * c + M[2] * sn);
+    if (M[0] * M[3] - M[1] * M[2] < 0) { ang += Math.PI; ha = ha === 'left' ? 'right' : ha === 'right' ? 'left' : ha; } // mirrored: kept readable, over the same place
     const lns = lines.filter(l => l.length || lines.length > 1);
     if (!lns.length) return;
-    const width = Math.max(...lns.map(l => l.length)) * h * sc * 0.6, hh = h * sc;
-    add({ k: KINDS.TEXT, ...base, x: px, y: py, h: hh, rot: ang, lines: lns, ha, va }, [px, py, px + Math.cos(ang) * width, py + Math.sin(ang) * width]);
+    const hh = h * sc, wf = more.wf > 0 ? more.wf : 1, wrap = more.wrap > 0 ? more.wrap * sc : 0;
+    const width = wrap || Math.max(...lns.map(l => l.length)) * hh * 0.85 * wf;
+    add({ k: KINDS.TEXT, ...base, x: px, y: py, h: hh, rot: ang, lines: lns, ha, va, wf, wrap, spacing: more.spacing > 0 ? more.spacing : 1 }, [px, py, px + Math.cos(ang) * width, py + Math.sin(ang) * width]);
   };
 
-  for (const e of db?.entities || []) {
+  // model space only: paper-space sheets are not drawn over it (unless there is nothing else)
+  const paper = new Set([...blocks].filter(([name]) => name.startsWith('*PAPER_SPACE')).map(([, br]) => br.handle).filter(Boolean));
+  const all = db?.entities || [], model = all.filter(e => !paper.has(e.ownerBlockRecordSoftId));
+  for (const e of ordered(model.length ? model : all)) {
     if (e.type === 'ATTRIB') continue;                  // (drawn with its INSERT)
     try { entity(e, ID, { layer: '', color: '' }, 0); } catch { skip('error in ' + e.type); }
   }
@@ -404,17 +574,31 @@ export function _draw(ctx, scene, v, w, h, hidden = new Set(), bg = '#ffffff') {
   ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.lineWidth = 1;
   const x0 = v.cx - w / 2 / v.zoom, x1 = v.cx + w / 2 / v.zoom, y0 = v.cy - h / 2 / v.zoom, y1 = v.cy + h / 2 / v.zoom;
   let open = null; // the colour of the path being collected: lines of one colour are drawn with one stroke()
-  const flush = () => { if (open !== null) { ctx.strokeStyle = open; ctx.stroke(); open = null; } };
-  for (const it of scene.items) {
+  let pen = null;
+  const flush = () => { if (open !== null) { [ctx.strokeStyle, ctx.lineWidth] = pen; ctx.setLineDash?.(pen[2]); ctx.stroke(); open = null; } };
+  for (const it of scene.items) { // in draw order: later things cover earlier ones
     const b = it.b;
-    if (b[2] < x0 || b[0] > x1 || b[3] < y0 || b[1] > y1 || hidden.has(it.layer)) continue;
-    if (it.k === 0) {
-      if ((b[2] - b[0]) * v.zoom < 0.4 && (b[3] - b[1]) * v.zoom < 0.4) continue; // smaller than a pixel
-      if (open !== it.color) { flush(); ctx.beginPath(); open = it.color; }
-      const p = it.p;
-      let [sx, sy] = toScreen(v, w, h, p[0], p[1]);
-      ctx.moveTo(sx, sy);
-      for (let i = 2; i < p.length; i += 2) { [sx, sy] = toScreen(v, w, h, p[i], p[i + 1]); ctx.lineTo(sx, sy); }
+    if (hidden.has(it.layer)) continue;
+    if (it.k === 2) { flush(); drawText(ctx, it, v, w, h, [x0, y0, x1, y1]); continue; }
+    if (it.k !== 5 && (b[2] < x0 || b[0] > x1 || b[3] < y0 || b[1] > y1)) continue;
+    if (it.k === 0 || it.k === 4 || it.k === 5) {
+      if (it.k === 0 && (b[2] - b[0]) * v.zoom < 0.4 && (b[3] - b[1]) * v.zoom < 0.4) continue; // smaller than a pixel
+      const wide = Math.max(it.w || 1, (it.gw || 0) * v.zoom);
+      let dash = it.d ? it.d.map(n => Math.max(1, n * v.zoom)) : [];
+      if (it.d && it.d.reduce((a, n) => a + n, 0) * v.zoom < 4) dash = []; // too close together to see: solid
+      const key = it.color + '|' + wide + '|' + dash;
+      if (open !== key) { flush(); ctx.beginPath(); open = key; pen = [it.color, wide, dash]; }
+      const move = (x, y) => ctx.moveTo(...toScreen(v, w, h, x, y)), line = (x, y) => ctx.lineTo(...toScreen(v, w, h, x, y));
+      if (it.k === 5) {
+        const far = (w + h) / v.zoom + Math.abs(v.cx - it.x) + Math.abs(v.cy - it.y);
+        move(it.x - (it.ray ? 0 : it.dx * far), it.y - (it.ray ? 0 : it.dy * far));
+        line(it.x + it.dx * far, it.y + it.dy * far);
+      } else if (it.k === 4) {
+        for (let i = 0; i < it.p.length; i += 4) { move(it.p[i], it.p[i + 1]); line(it.p[i + 2], it.p[i + 3]); }
+      } else {
+        move(it.p[0], it.p[1]);
+        for (let i = 2; i < it.p.length; i += 2) line(it.p[i], it.p[i + 1]);
+      }
     } else if (it.k === 1) {
       flush();
       ctx.beginPath();
@@ -424,27 +608,43 @@ export function _draw(ctx, scene, v, w, h, hidden = new Set(), bg = '#ffffff') {
         for (let i = 2; i < l.length; i += 2) { [sx, sy] = toScreen(v, w, h, l[i], l[i + 1]); ctx.lineTo(sx, sy); }
         ctx.closePath();
       }
-      ctx.fillStyle = it.color; ctx.fill('evenodd');
+      ctx.globalAlpha = it.alpha ?? 1; ctx.fillStyle = it.color; ctx.fill('evenodd'); ctx.globalAlpha = 1;
     } else if (it.k === 3) {
-      if (open !== it.color) { flush(); ctx.beginPath(); open = it.color; }
+      const key = it.color + '|1|';
+      if (open !== key) { flush(); ctx.beginPath(); open = key; pen = [it.color, 1, []]; }
       const [sx, sy] = toScreen(v, w, h, it.x, it.y);
       ctx.moveTo(sx - 3, sy); ctx.lineTo(sx + 3, sy); ctx.moveTo(sx, sy - 3); ctx.lineTo(sx, sy + 3);
     }
   }
   flush();
-  // text last, on top; not drawn when too small to read
-  for (const it of scene.items) {
-    if (it.k !== 2 || hidden.has(it.layer)) continue;
-    const px = it.h * v.zoom, b = it.b;
-    if (px < 3 || b[2] < x0 - it.h * 40 || b[0] > x1 + it.h * 40 || b[3] < y0 - it.h * 40 || b[1] > y1 + it.h * 40) continue;
-    const [sx, sy] = toScreen(v, w, h, it.x, it.y);
-    ctx.save();
-    ctx.translate(sx, sy); ctx.rotate(-it.rot);
-    ctx.font = `${Math.min(px, 400)}px sans-serif`; ctx.fillStyle = it.color; ctx.textAlign = it.ha; ctx.textBaseline = it.va;
-    const lh = Math.min(px, 400) * 1.25, n = it.lines.length, first = it.va === 'bottom' ? -(n - 1) * lh : it.va === 'middle' ? -(n - 1) * lh / 2 : 0;
-    it.lines.forEach((l, i) => ctx.fillText(l, 0, first + i * lh));
-    ctx.restore();
-  }
+  ctx.restore();
+}
+
+/** Lines no wider than `max` pixels, broken at spaces (MTEXT wraps to its box). */
+export function _wrap(ctx, lines, max) {
+  return lines.flatMap(line => {
+    const out = [];
+    let cur = '';
+    for (const word of line.split(' ')) {
+      const next = cur ? cur + ' ' + word : word;
+      if (cur && ctx.measureText(next).width > max) { out.push(cur); cur = word; } else cur = next;
+    }
+    out.push(cur);
+    return out;
+  });
+}
+/** A DWG text height is the height of a capital, about 0.72 of the font size. Not drawn when too small to read. */
+function drawText(ctx, it, v, w, h, [x0, y0, x1, y1]) {
+  const cap = it.h * v.zoom, b = it.b, pad = it.h * 40;
+  if (cap < 2.5 || b[2] < x0 - pad || b[0] > x1 + pad || b[3] < y0 - pad || b[1] > y1 + pad) return;
+  const [sx, sy] = toScreen(v, w, h, it.x, it.y), size = Math.min(cap / 0.72, 560);
+  ctx.save();
+  ctx.translate(sx, sy); ctx.rotate(-it.rot);
+  if (it.wf !== 1) ctx.scale(it.wf, 1);
+  ctx.font = `${size}px Arial, sans-serif`; ctx.fillStyle = it.color; ctx.textAlign = it.ha; ctx.textBaseline = it.va;
+  const lines = it.wrap && ctx.measureText ? _wrap(ctx, it.lines, it.wrap * v.zoom / it.wf * (size * 0.72 / cap)) : it.lines;
+  const lh = size * 0.72 * 5 / 3 * it.spacing, n = lines.length, first = it.va === 'bottom' ? -(n - 1) * lh : it.va === 'middle' ? -(n - 1) * lh / 2 : 0;
+  lines.forEach((l, i) => ctx.fillText(l, 0, first + i * lh));
   ctx.restore();
 }
 

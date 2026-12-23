@@ -183,6 +183,30 @@ export function _withoutCurrent(fc, jobs) {
   return Object.assign({}, fc, { features: fc.features.filter(f => !(/Point$/.test(f?.geometry?.type || '') && jobs.has(_jobId(f.properties)))) });
 }
 
+/** Jobs that are not on the schedule are shown as their job number alone, no symbol: each point gets `_job` (the number) and `_dy` (how far down its label sits, px).
+ *  Jobs on the same spot are stacked, one label each so each can be tapped; under a scheduled job's symbol the stack starts below it. Outlines get `_job` too. */
+export function _jobLabels(fc, current = [], lab = {}, sym = {}) {
+  if (!fc?.features) return fc;
+  const row = Math.ceil((lab.size || 13) * 1.3) + 4, key = c => `${Number(c?.[0]).toFixed(6)},${Number(c?.[1]).toFixed(6)}`;
+  const under = Math.max(sym.anchor === 'bottom' ? 0 : (sym.height || JOB_SYMBOL_PX) / 2, row + 3) + row / 2; // clear of the symbol and its label
+  const taken = new Set(current.map(f => key(f.geometry.coordinates))), spots = new Map(), features = [];
+  for (const f of fc.features) {
+    const job = _jobId(f.properties), point = f.geometry?.type === 'Point';
+    if (!job) { features.push(f); continue; }
+    const copy = Object.assign({}, f, { properties: Object.assign({}, f.properties, { _job: String(job), _dy: 0 }) });
+    if (!point) { features.push(copy); continue; }
+    const k = key(f.geometry.coordinates), here = spots.get(k) || new Map();
+    if (!here.has(job)) here.set(job, copy); // the same job twice on one spot is one label
+    spots.set(k, here);
+  }
+  for (const [k, here] of spots) [...here.keys()].sort((a, b) => a - b).forEach((job, i) => {
+    const f = here.get(job);
+    f.properties._dy = taken.has(k) ? under + i * row : (i - (here.size - 1) / 2) * row;
+    features.push(f);
+  });
+  return Object.assign({}, fc, { features });
+}
+
 // ---------- survey marks: two LINZ layers combined into one point per mark ----------
 const MARK_FIELDS = { key: 'geodetic_code', heightField: 'normal_orthometric_height', systemField: 'coordinate_system', conditionField: 'mark_condition',
   nzvd: 'New Zealand Vertical Datum 2016', avd: 'Auckland Vertical Datum 1946', gone: ['Destroyed', 'Searched For and Not Found'] };
@@ -334,7 +358,8 @@ export function _buildStyle(cfg, fileTexts, saved, me, sel, names) {
         case 'geojson-dropbox': case 'geojson': case 'wfs': case 'arcgis-features': {
           let data = GJ;
           if (d.type === 'geojson-dropbox') { try { data = JSON.parse(fileByName(fileTexts || {}, d.path) || 'null') || GJ; } catch (e) { data = GJ; } }
-          if (jobsLayer) data = _withoutCurrent(data, cur.jobs);
+          const jlab = jobsLayer ? Object.assign({}, typeof d.label === 'string' ? {} : d.label, { color: '#ff9f0a', halo: '#ffffff' }) : null; // job numbers: the orange and white the job dots had
+          if (jobsLayer) data = _jobLabels(_withoutCurrent(data, cur.jobs), cur.features, jlab, cfg?.jobSymbol);
           sources[src] = d.type === 'geojson' ? { type: 'geojson', data: url } : { type: 'geojson', data };
           const st = Object.assign({ color: '#ff9f0a', width: 2, opacity: 1, fillOpacity: 0.2, radius: 5 }, d.style);
           const isPoint = ['==', ['geometry-type'], 'Point'], notPoint = ['!=', ['geometry-type'], 'Point'];
@@ -348,11 +373,17 @@ export function _buildStyle(cfg, fileTexts, saved, me, sel, names) {
           // triangles), so a gone mark never covers one that can still be used. Labels come after all of them.
           if (marks) add(zoom({ id: d.id + ':gone', type: 'symbol', source: src, filter: ['all', isPoint, ['to-boolean', ['get', '_gone']]],
             layout: { visibility: vis, 'icon-image': 'cross:' + (st.goneColor || '#ff3b30'), 'icon-allow-overlap': true, 'icon-ignore-placement': true } }));
-          add(zoom({ id: d.id + ':circle', type: 'circle', source: src, filter: marks ? ['all', isPoint, notGone, ['!', hasHeight]] : isPoint, layout: { visibility: vis },
+          add(zoom({ id: d.id + ':circle', type: 'circle', source: src, filter: marks ? ['all', isPoint, notGone, ['!', hasHeight]] : jobsLayer ? ['all', isPoint, ['!', ['has', '_job']]] : isPoint, layout: { visibility: vis },
             paint: { 'circle-radius': st.radius, 'circle-color': st.fill || st.color, 'circle-stroke-color': st.stroke || '#ffffff', 'circle-stroke-width': st.strokeWidth ?? 1.5, 'circle-opacity': st.opacity } }));
           if (marks) addH(zoom({ id: d.id + ':height', type: 'symbol', source: src, filter: ['all', isPoint, notGone, hasHeight],
             layout: { visibility: visH, 'icon-image': 'tri:' + (st.heightColor || '#2fb24c'), 'icon-allow-overlap': true, 'icon-ignore-placement': true } }));
-          if (d.label) {
+          if (jobsLayer) { // the job number alone, always drawn (a label that was dropped to avoid a clash would hide the job)
+            labels[d.id] = jlab;
+            const img = ['concat', 'lbl:', d.id, ':', ['get', '_job']], lz = o => (jlab.minzoom != null ? Object.assign(o, { minzoom: Math.max(jlab.minzoom, o.minzoom ?? 0) }) : o);
+            add(lz(zoom({ id: d.id + ':label-pt', type: 'symbol', source: src, filter: ['all', ['has', '_job'], isPoint],
+              layout: { visibility: vis, 'icon-image': img, 'icon-anchor': 'center', 'icon-offset': ['interpolate', ['linear'], ['get', '_dy'], -10000, ['literal', [0, -10000]], 10000, ['literal', [0, 10000]]], 'icon-allow-overlap': true } })));
+            add(lz(zoom({ id: d.id + ':label', type: 'symbol', source: src, filter: ['all', ['has', '_job'], notPoint], layout: { visibility: vis, 'icon-image': img, 'icon-anchor': 'center', 'icon-padding': 2 } })));
+          } else if (d.label) {
             const lab = typeof d.label === 'string' ? { field: d.label } : d.label;
             labels[d.id] = lab;
             const img = ['concat', 'lbl:', d.id, ':', ['to-string', ['get', lab.field]]];
@@ -870,7 +901,10 @@ async function ensureImages() {
 function refreshJobSources() {
   if (!map || !built) return;
   for (const i of built.info) {
-    if (i.def.jobsLayer) { try { map.getSource(i.src)?.setData(_withoutCurrent(JSON.parse(fileByName(files, i.def.path) || 'null') || GJ, _currentJobs(files, null).jobs)); } catch (e) { /* keep what is shown */ } }
+    if (i.def.jobsLayer) {
+      const cur = _currentJobs(files, null);
+      try { map.getSource(i.src)?.setData(_jobLabels(_withoutCurrent(JSON.parse(fileByName(files, i.def.path) || 'null') || GJ, cur.jobs), cur.features, built.labels[i.def.id], config?.jobSymbol)); } catch (e) { /* keep what is shown */ }
+    }
     if (i.def.currentJobs) map.getSource(i.src)?.setData({ type: 'FeatureCollection', features: _currentJobs(files, i.def.label?.field).features });
   }
   ensureImages();

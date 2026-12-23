@@ -76,12 +76,28 @@ button.link{border:0;background:none;color:var(--mut);text-decoration:underline;
 main{padding-bottom:calc(var(--bar) + 2.5rem + env(safe-area-inset-bottom))}
 #bottom{position:fixed;left:0;right:0;bottom:0;z-index:5;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);height:calc(var(--bar) + env(safe-area-inset-bottom));padding:0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);background:var(--card);border-top:1px solid var(--line)}
 #bottom button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.2rem;height:var(--bar);min-height:0;padding:0;border:0;border-radius:0;background:none;font-size:.75rem;font-weight:600;color:var(--mut)}
-#bottom button[aria-current=page]{color:var(--acc)}html[data-restricted] #nav-dropbox{display:none}
+#bottom button[aria-current=page]{color:var(--acc)}html[data-restricted] #nav-dropbox,html[data-restricted] #gs-check{display:none}
 #tab-dropbox{position:fixed;left:0;right:0;top:env(safe-area-inset-top);bottom:calc(var(--bar) + env(safe-area-inset-bottom));z-index:1;background:var(--bg);display:flex;flex-direction:column}#tab-dropbox[hidden]{display:none}
 #dbx-q{box-sizing:border-box;width:auto;margin:.6rem .75rem .3rem;min-height:2.75rem;font-size:1rem}
-.dbx-bar{display:flex;align-items:center;gap:.6rem;margin:0 .75rem;min-height:2.75rem}#dbx-up{flex:none;width:auto;margin:0}#dbx-path{font-size:.9rem;color:var(--mut);overflow-wrap:anywhere;min-width:0}
+.dbx-head{flex:none;padding:.4rem 1rem .6rem}
+#dbx-up{display:flex;align-items:center;gap:.15rem;max-width:100%;margin-left:-.3rem;padding:0 .5rem 0 0;border:0;background:none;color:var(--acc);font-weight:500;overflow:hidden;white-space:nowrap}#dbx-up[hidden]{display:none}
+#dbx-up::before{content:"‹";font-size:1.9rem;line-height:1;margin:-.25rem .1rem 0 0}
+#dbx-path{margin:.1rem 0 .6rem;font-size:1.6rem;line-height:1.2;letter-spacing:-.01em;overflow-wrap:anywhere}
 #dbx-status{margin:.3rem .75rem}#dbx-status:empty{display:none}
-.dbx-scroll{flex:1;min-height:0;overflow:auto;padding:0 .75rem .75rem}#dbx-list{list-style:none;margin:0;padding:0}#dbx-list li{padding:.2rem 0}#dbx-list button,#dbx-more{width:100%;min-height:2.75rem;text-align:left;overflow-wrap:anywhere}#dbx-list small{display:block;color:var(--mut);font-weight:400}#dbx-more{margin-top:.4rem;text-align:center}
+.dbx-scroll{flex:1;min-height:0;overflow:auto}
+#dbx-list{list-style:none;margin:0;padding:0;background:var(--card)}#docs-list li.fli{padding:0}
+#dbx-list .frow,#docs-list .frow{position:relative;display:flex;align-items:center;gap:.85rem;width:100%;min-height:3.75rem;padding:.55rem 1rem;border:0;border-radius:0;background:var(--card);text-align:left}
+li.fli+li.fli .frow::before{content:"";position:absolute;top:0;left:4.35rem;right:0;border-top:1px solid var(--line);opacity:.7}
+#dbx-list .frow:active,#docs-list .frow:active{background:var(--bg)}.frow:focus-visible{outline:2px solid var(--acc);outline-offset:-2px}
+.ft{flex:1;min-width:0}.fn{display:block;overflow-wrap:anywhere;line-height:1.3;font-weight:500}.ft small{display:block;margin-top:.1rem;color:var(--mut);font-weight:400;font-size:.8rem;overflow-wrap:anywhere}
+.fi{--c:#667085;flex:none;width:2.5rem;height:2.5rem;display:flex;align-items:center;justify-content:center;border-radius:.55rem;font-size:.66rem;font-weight:700;background:color-mix(in srgb,var(--c) 15%,transparent);color:color-mix(in srgb,var(--c) 75%,var(--ink))}
+.fi-pdf{--c:#d92d20}.fi-doc{--c:#1d5fd1}.fi-cad{--c:#7a4fd6}.fi-pic{--c:#0e8f9b}.fi-mail{--c:#c26f00}.fi-sheet{--c:#0d8f60}
+.fi-dir{--c:var(--acc)}.fi-dir::before{content:"";width:1.5rem;height:1.15rem;background:var(--acc);border-radius:.15rem;clip-path:polygon(0 0,40% 0,52% 20%,100% 20%,100% 100%,0 100%)}
+.fe{flex:none;width:.8rem;text-align:center;color:var(--mut);opacity:.7}.fe-go::after{content:"›";font-size:1.5rem}.fe-get::after{content:"↓"}
+.fskel{height:3.75rem;background:linear-gradient(var(--line),var(--line)) 4.35rem 50%/50% .7rem no-repeat,linear-gradient(var(--line),var(--line)) 1rem 50%/2.5rem 2.5rem no-repeat;animation:fskel 1s ease-in-out infinite alternate}
+@keyframes fskel{to{opacity:.35}}@media(prefers-reduced-motion:reduce){.fskel{animation:none}}
+#dbx-more{display:block;width:calc(100% - 2rem);margin:.8rem 1rem}#dbx-more[hidden]{display:none}
+#tab-dropbox #dbx-q{-webkit-appearance:none;appearance:none;box-sizing:border-box;width:100%;margin:0;min-height:2.6rem;padding:0 .9rem;border:0;border-radius:.7rem;font:inherit;color:var(--ink);background:color-mix(in srgb,var(--mut) 16%,transparent)}
 #bottom svg{width:1.5rem;height:1.5rem;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 #tab-maps{position:fixed;left:0;right:0;top:0;bottom:calc(var(--bar) + env(safe-area-inset-bottom));z-index:1;background:var(--bg)}
 #map{position:absolute;inset:0}
@@ -317,8 +333,9 @@ details.qerr summary{cursor:pointer}
       <p id="map-note" class="map-note" aria-live="polite"></p>
     </div>
     <div id="tab-dropbox" hidden>
+      <div class="dbx-head"><button id="dbx-up" type="button" hidden>Back</button><h2 id="dbx-path">Dropbox</h2>
       <input id="dbx-q" type="search" placeholder="Search Dropbox" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search" aria-label="Search Dropbox">
-      <div class="dbx-bar"><button id="dbx-up" type="button" hidden>‹ Back</button><span id="dbx-path">Dropbox</span></div>
+      </div>
       <p id="dbx-status" class="hint" aria-live="polite"></p>
       <div class="dbx-scroll"><ul id="dbx-list"></ul><button id="dbx-more" type="button" hidden>More results</button></div>
     </div>
@@ -326,6 +343,8 @@ details.qerr summary{cursor:pointer}
       <h2>Settings</h2>
       <p>Signed in with Dropbox on this device.</p>
       <p id="restrict-note" class="hint" hidden></p>
+      <button id="gs-check" type="button">Check Google Sheet</button>
+      <p id="gs-status" class="hint" aria-live="polite"></p>
       <p id="map-credits" class="hint" hidden></p>
       <button id="logout-btn">Sign out</button>
     </div>
