@@ -2,6 +2,7 @@
 // mounts the viewer (pdfview.js / dwgview.js, which load their libraries from vendor/ the first time) and tears it down again in `media_close`.
 import { PdfViewer } from './pdfview.js';
 import { dwg_open, DwgViewer, dwg_summary } from './dwgview.js';
+import { View3d } from './dwg3d.js';
 import { ImageZoom } from './imgzoom.js'; // (also: pictures in an opened email, tap for full screen)
 import './docframe.js'; // (the email frame is swapped, not navigated, so Back is one press)
 
@@ -157,10 +158,20 @@ export async function media_open(kind, bytes, name = '') {
           return row;
         }));
       };
-      bar.append(button('Fit', 'Fit the drawing', () => v.fit()), button('−', 'Zoom out', () => v.zoomBy(1 / 1.5)), button('+', 'Zoom in', () => v.zoomBy(1.5)),
+      let three = null; // the 3D view, while it is up (Fit and zoom then act on it)
+      const on = () => three || v, off = () => new Set(v.layers().filter(l => !l.visible).map(l => l.name));
+      bar.append(button('Fit', 'Fit the drawing', () => on().fit()), button('−', 'Zoom out', () => on().zoomBy(1 / 1.5)), button('+', 'Zoom in', () => on().zoomBy(1.5)),
         button('Layers', 'Show or hide layers', () => { if (panel.hidden) fill(); panel.hidden = !panel.hidden; }));
+      if (scene.three) { // only drawings that hold heights
+        const b = button('3D', 'Show in 3D', () => {
+          if (three) { three.destroy(); three = null; } else { view.style.position = 'relative'; three = new View3d(view, scene.three, off); view.append(panel); }
+          b.textContent = three ? '2D' : '3D';
+        });
+        bar.append(b);
+        panel.addEventListener('change', () => three?.draw());
+      }
       view.append(panel);
-      cur = v;
+      cur = { destroy() { three?.destroy(); v.destroy(); } };
       return dwg_summary(scene);
     }
     throw new Error('This kind of file cannot be shown here.');

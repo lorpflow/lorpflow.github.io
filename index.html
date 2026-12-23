@@ -158,6 +158,9 @@ li.fli+li.fli .frow::before{content:"";position:absolute;top:0;left:4.35rem;righ
 #docs-atts li{padding:.15rem .75rem}#docs-atts button{min-height:2.5rem}#docs-atts a{display:inline-block;padding:.5rem 0;color:var(--acc)}
 #docs-frame{flex:1;min-height:0;width:100%;border:0;background:#fff}
 #imgzoom{position:fixed;inset:0;z-index:60;background:#000;touch-action:none;overflow:hidden;user-select:none;-webkit-user-select:none}#imgzoom[hidden]{display:none}
+#video{position:fixed;inset:0;z-index:55;background:#000;color:#fff;display:flex;flex-direction:column;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}#video[hidden]{display:none}
+#video .vbar{display:flex;gap:.5rem;align-items:center;padding:.5rem}#video strong{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#video p{margin:0;padding:0 .5rem}#video video{flex:1;min-height:0;width:100%}
 #imgzoom img{position:absolute;left:0;top:0;transform-origin:0 0;max-width:none;max-height:none;will-change:transform;-webkit-user-drag:none}
 #imgzoom-bar{position:absolute;left:0;right:0;top:0;display:flex;gap:.4rem;align-items:center;padding:calc(.5rem + env(safe-area-inset-top,0px)) .75rem .5rem;background:linear-gradient(#000a,#0000);z-index:1}#imgzoom-bar button{min-width:2.75rem;min-height:2.75rem;border-radius:.6rem;border:0;background:#fff3;color:#fff;font-size:1.1rem}#imgzoom-bar .iz-pct{margin-left:auto;color:#fff;font-variant-numeric:tabular-nums}
 #docs-media{flex:1;min-height:0;display:flex;flex-direction:column}
@@ -363,6 +366,11 @@ details.qerr summary{cursor:pointer}
     </nav>
   </section>
 </main>
+<div id="video" hidden>
+  <div class="vbar"><button id="video-close">Close</button><strong id="video-name"></strong><button id="video-save">Save</button></div>
+  <p id="video-msg" aria-live="polite"></p>
+  <video id="video-el" controls playsinline></video>
+</div>
 <div id="live" hidden>
   <video id="cam" playsinline muted></video>
   <p id="shots" aria-live="polite"></p>
