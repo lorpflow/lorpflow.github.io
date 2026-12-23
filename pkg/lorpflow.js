@@ -1,5 +1,6 @@
 /* @ts-self-types="./lorpflow.d.ts" */
 import { cam_snap, cam_start } from './snippets/lorpflow-726e37f115b34ca6/inline0.js';
+import { addresses_have, addresses_save } from './snippets/lorpflow-726e37f115b34ca6/src/addresses.js';
 import { compass_sample } from './snippets/lorpflow-726e37f115b34ca6/src/compass.js';
 import { media_open } from './snippets/lorpflow-726e37f115b34ca6/src/docmedia.js';
 import { annotate } from './snippets/lorpflow-726e37f115b34ca6/src/editor.js';
@@ -16,23 +17,25 @@ import { blob_del, blob_get, blob_put, vault_del, vault_load_all, vault_put } fr
 import { blob_url } from './snippets/lorpflow-726e37f115b34ca6/src/xform.js';
 import * as import1 from "./snippets/lorpflow-726e37f115b34ca6/inline0.js"
 import * as import2 from "./snippets/lorpflow-726e37f115b34ca6/src/scan.js"
-import * as import3 from "./snippets/lorpflow-726e37f115b34ca6/src/pwa.js"
-import * as import4 from "./snippets/lorpflow-726e37f115b34ca6/src/geo.js"
-import * as import5 from "./snippets/lorpflow-726e37f115b34ca6/src/map.js"
-import * as import6 from "./snippets/lorpflow-726e37f115b34ca6/src/docmedia.js"
-import * as import7 from "./snippets/lorpflow-726e37f115b34ca6/src/xform.js"
-import * as import8 from "./snippets/lorpflow-726e37f115b34ca6/src/map.js"
-import * as import9 from "./snippets/lorpflow-726e37f115b34ca6/src/map.js"
-import * as import10 from "./snippets/lorpflow-726e37f115b34ca6/src/schedule.js"
+import * as import3 from "./snippets/lorpflow-726e37f115b34ca6/src/addresses.js"
+import * as import4 from "./snippets/lorpflow-726e37f115b34ca6/src/addresses.js"
+import * as import5 from "./snippets/lorpflow-726e37f115b34ca6/src/pwa.js"
+import * as import6 from "./snippets/lorpflow-726e37f115b34ca6/src/geo.js"
+import * as import7 from "./snippets/lorpflow-726e37f115b34ca6/src/map.js"
+import * as import8 from "./snippets/lorpflow-726e37f115b34ca6/src/docmedia.js"
+import * as import9 from "./snippets/lorpflow-726e37f115b34ca6/src/xform.js"
+import * as import10 from "./snippets/lorpflow-726e37f115b34ca6/src/map.js"
 import * as import11 from "./snippets/lorpflow-726e37f115b34ca6/src/map.js"
 import * as import12 from "./snippets/lorpflow-726e37f115b34ca6/src/schedule.js"
-import * as import13 from "./snippets/lorpflow-726e37f115b34ca6/src/photojob.js"
-import * as import14 from "./snippets/lorpflow-726e37f115b34ca6/src/compass.js"
-import * as import15 from "./snippets/lorpflow-726e37f115b34ca6/src/compass.js"
-import * as import16 from "./snippets/lorpflow-726e37f115b34ca6/src/pwa.js"
-import * as import17 from "./snippets/lorpflow-726e37f115b34ca6/src/pwa.js"
+import * as import13 from "./snippets/lorpflow-726e37f115b34ca6/src/map.js"
+import * as import14 from "./snippets/lorpflow-726e37f115b34ca6/src/schedule.js"
+import * as import15 from "./snippets/lorpflow-726e37f115b34ca6/src/photojob.js"
+import * as import16 from "./snippets/lorpflow-726e37f115b34ca6/src/compass.js"
+import * as import17 from "./snippets/lorpflow-726e37f115b34ca6/src/compass.js"
 import * as import18 from "./snippets/lorpflow-726e37f115b34ca6/src/pwa.js"
-import * as import19 from "./snippets/lorpflow-726e37f115b34ca6/src/backnav.js"
+import * as import19 from "./snippets/lorpflow-726e37f115b34ca6/src/pwa.js"
+import * as import20 from "./snippets/lorpflow-726e37f115b34ca6/src/pwa.js"
+import * as import21 from "./snippets/lorpflow-726e37f115b34ca6/src/backnav.js"
 
 
 export function main() {
@@ -47,6 +50,10 @@ function __wbg_get_imports() {
             const len1 = WASM_VECTOR_LEN;
             getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 1, len1, true);
             getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 0, ptr1, true);
+        },
+        __wbg___wbindgen_is_falsy_d864b623500ae65d: function(arg0) {
+            const ret = !arg0;
+            return ret;
         },
         __wbg___wbindgen_is_function_741ff2bb612836f5: function(arg0) {
             const ret = typeof(arg0) === 'function';
@@ -83,6 +90,14 @@ function __wbg_get_imports() {
         __wbg_addEventListener_847fd86b8c33ec43: function() { return handleError(function (arg0, arg1, arg2, arg3) {
             arg0.addEventListener(getStringFromWasm0(arg1, arg2), arg3);
         }, arguments); },
+        __wbg_addresses_have_a3be7e9da6747da8: function(arg0, arg1) {
+            const ret = addresses_have(getStringFromWasm0(arg0, arg1));
+            return ret;
+        },
+        __wbg_addresses_save_58c616a47ce9da8d: function(arg0, arg1, arg2, arg3) {
+            const ret = addresses_save(getArrayU8FromWasm0(arg0, arg1), getStringFromWasm0(arg2, arg3));
+            return ret;
+        },
         __wbg_annotate_e287417a7854c6d2: function() { return handleError(function (arg0, arg1) {
             const ret = annotate(arg0, arg1);
             return ret;
@@ -776,7 +791,7 @@ function __wbg_get_imports() {
             return ret;
         },
         __wbindgen_generic_0000000000000002: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("Event")], shim_idx: 111, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("Event")], shim_idx: 112, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_7480785aa6dd4085___convert__closures_____invoke___web_sys_db5037524ca38ae___features__gen_Event__Event______true_);
             return ret;
         },
@@ -809,23 +824,25 @@ function __wbg_get_imports() {
         "./lorpflow_bg.js": import0,
         "./snippets/lorpflow-726e37f115b34ca6/inline0.js": import1,
         "./snippets/lorpflow-726e37f115b34ca6/src/scan.js": import2,
-        "./snippets/lorpflow-726e37f115b34ca6/src/pwa.js": import3,
-        "./snippets/lorpflow-726e37f115b34ca6/src/geo.js": import4,
-        "./snippets/lorpflow-726e37f115b34ca6/src/map.js": import5,
-        "./snippets/lorpflow-726e37f115b34ca6/src/docmedia.js": import6,
-        "./snippets/lorpflow-726e37f115b34ca6/src/xform.js": import7,
-        "./snippets/lorpflow-726e37f115b34ca6/src/map.js": import8,
-        "./snippets/lorpflow-726e37f115b34ca6/src/map.js": import9,
-        "./snippets/lorpflow-726e37f115b34ca6/src/schedule.js": import10,
+        "./snippets/lorpflow-726e37f115b34ca6/src/addresses.js": import3,
+        "./snippets/lorpflow-726e37f115b34ca6/src/addresses.js": import4,
+        "./snippets/lorpflow-726e37f115b34ca6/src/pwa.js": import5,
+        "./snippets/lorpflow-726e37f115b34ca6/src/geo.js": import6,
+        "./snippets/lorpflow-726e37f115b34ca6/src/map.js": import7,
+        "./snippets/lorpflow-726e37f115b34ca6/src/docmedia.js": import8,
+        "./snippets/lorpflow-726e37f115b34ca6/src/xform.js": import9,
+        "./snippets/lorpflow-726e37f115b34ca6/src/map.js": import10,
         "./snippets/lorpflow-726e37f115b34ca6/src/map.js": import11,
         "./snippets/lorpflow-726e37f115b34ca6/src/schedule.js": import12,
-        "./snippets/lorpflow-726e37f115b34ca6/src/photojob.js": import13,
-        "./snippets/lorpflow-726e37f115b34ca6/src/compass.js": import14,
-        "./snippets/lorpflow-726e37f115b34ca6/src/compass.js": import15,
-        "./snippets/lorpflow-726e37f115b34ca6/src/pwa.js": import16,
-        "./snippets/lorpflow-726e37f115b34ca6/src/pwa.js": import17,
+        "./snippets/lorpflow-726e37f115b34ca6/src/map.js": import13,
+        "./snippets/lorpflow-726e37f115b34ca6/src/schedule.js": import14,
+        "./snippets/lorpflow-726e37f115b34ca6/src/photojob.js": import15,
+        "./snippets/lorpflow-726e37f115b34ca6/src/compass.js": import16,
+        "./snippets/lorpflow-726e37f115b34ca6/src/compass.js": import17,
         "./snippets/lorpflow-726e37f115b34ca6/src/pwa.js": import18,
-        "./snippets/lorpflow-726e37f115b34ca6/src/backnav.js": import19,
+        "./snippets/lorpflow-726e37f115b34ca6/src/pwa.js": import19,
+        "./snippets/lorpflow-726e37f115b34ca6/src/pwa.js": import20,
+        "./snippets/lorpflow-726e37f115b34ca6/src/backnav.js": import21,
     };
 }
 

@@ -19,6 +19,8 @@ import { geo_start, geo_last, geo_current } from './geo.js';
 const isCurrentJobsFile = n => /^currentjobs\.geojson$/i.test(n); // (the schedule, not a layer; same rule as jobs_today.rs)
 import { mjf_mount } from './mjf.js';
 import { nzvdFromAvd1946 } from './avd.js';
+import { _loader, _tileBounds, _tileList, _loadSplit, _mergeTiles } from './wfstiles.js';
+import { addresses_search } from './addresses.js';
 const $ = id => document.getElementById(id);
 const LS_GROUPS = 'map_groups_on';
 const GJ = { type: 'FeatureCollection', features: [] };
@@ -248,7 +250,7 @@ export function _mergeMarks(base, joined, opt = {}) {
 /** Which part of a survey-marks layer to load at this zoom: 'full' (every mark: marks layer + heights layer), 'heights' (only marks that have a height: the heights layer alone) or '' (nothing).
  *  d.minzoom (default 13) is where every mark loads; d.join.minzoom (default 15) is where the marks with heights start. */
 export function _markPhase(zoom, d, heightsOnly) {
-  if (heightsOnly) return d?.join && zoom >= (d.join.minzoom ?? 15) ? 'heights' : ''; // only the height button is on: just the marks that have a height, from where they start
+  if (heightsOnly) return d?.join && zoom >= Math.min(d.minzoom ?? 13, d.join.minzoom ?? 15) ? 'heights' : ''; // only the height button is on: load them wherever they are drawn
   const full = d?.minzoom ?? 13, heights = d?.join ? (d.join.minzoom ?? 15) : null;
   return zoom >= full ? 'full' : heights != null && zoom >= heights ? 'heights' : '';
 }
@@ -271,18 +273,18 @@ export function _fullMark(lite, full) {
 }
 
 /** WFS answers stop at the requested count (default 1000): a full answer is almost certainly cut off part-way. */
-export function _capped(fc, max = 1000) { return (fc?.features?.length ?? 0) >= max; }
+export function _capped(fc, max = 1000) { return fc?.capped ?? (fc?.features?.length ?? 0) >= max; } // (`capped` is set when built from squares)
 /** What the survey marks layer shows from what was fetched. phase 'heights': the marks that have a height (`data` unused). phase 'full': every mark, unless the marks answer was cut off at the
  *  limit (too many in view): then the horizontal-only marks are dropped and only the marks with a height (the heights layer) are shown, with a note. `heights` null = that request failed (`failed` says why). */
 export function _markView(phase, data, heights, d, failed = '') {
   const cap = d.maxFeatures ?? 1000, hcap = d.join?.maxFeatures ?? cap, none = { type: 'FeatureCollection', features: [] };
-  const more = _capped(heights, hcap) ? ` Only the first ${heights.features.length} of those are shown.` : '';
+  const more = !_capped(heights, hcap) ? '' : heights.parts ? ' Some of those are not shown.' : ` Only the first ${heights.features.length} of those are shown.`;
   if (phase === 'heights') return { fc: _mergeMarks(null, heights, d.marks), note: more ? 'Zoom in to see more marks with heights.' + more : '' };
   if (_capped(data, cap)) {
     if (!heights) return { fc: none, note: 'Too many marks here, and the heights failed to load' + (failed ? ': ' + failed : '') + '. Zoom in.' };
     return { fc: _mergeMarks(null, heights, d.marks), note: 'Too many marks here, so only marks with a height are shown. Zoom in for all.' + more };
   }
-  return { fc: _mergeMarks(data, heights, d.marks), note: failed ? 'heights failed: ' + failed : '' };
+  return { fc: _mergeMarks(data, heights, d.marks), note: failed ? 'heights failed: ' + failed : more ? 'Some heights are missing. Zoom in.' : '' };
 }
 
 /** Which parts of a layer are shown: `own` = the layer's own button is on (everything); `heights` = the layer's height marks, which also show when the layer's
@@ -455,7 +457,7 @@ function reproject(c) {
 }
 export function _fixCoords(fc) { (fc.features || []).forEach(f => { if (f.geometry && f.geometry.coordinates) f.geometry.coordinates = reproject(f.geometry.coordinates); }); return fc; }
 
-export function _bboxUrl(d, b) {
+export function _bboxUrl(d, b, only) { // only = { field, clause }: a server-side filter (WFS)
   const [[w, s], [e, n]] = [b[0], b[1]], max = d.maxFeatures ?? 1000;
   if (d.type === 'wfs') {
     const toM = (lon, lat) => [lon * 20037508.34 / 180, Math.log(Math.tan((90 + lat) * Math.PI / 360)) * 6378137];
@@ -466,6 +468,10 @@ export function _bboxUrl(d, b) {
     p.set('service', 'WFS'); p.set('version', v); p.set('request', 'GetFeature'); p.set(v1 ? 'typeName' : 'typeNames', name);
     p.set('outputFormat', d.outputFormat || 'application/json'); p.set('srsName', 'EPSG:3857'); p.set('bbox', [x1, y1, x2, y2, 'EPSG:3857'].join(','));
     p.set(v1 ? 'maxFeatures' : 'count', max);
+    if (only) { // bbox and cql_filter cannot be sent together, so the box goes inside the filter (LINZ: latitude first)
+      const own = p.get('cql_filter');
+      p.delete('bbox'); p.set('cql_filter', `bbox(${only.field},${s},${w},${n},${e}) AND ${only.clause}${own ? ` AND (${own})` : ''}`);
+    }
     return u;
   }
   const u = new URL(d.url.replace(/\/$/, '') + '/query'), p = u.searchParams;
@@ -479,40 +485,103 @@ export function _bboxUrl(d, b) {
 function setNote(name, text) { if (text) notes.set(name, text); else notes.delete(name); renderNote(); }
 function renderNote() { const n = $('map-note'); if (n) n.textContent = [locText, ...[...notes].map(([k, v]) => `${k}: ${v}`)].filter(Boolean).slice(0, 3).join(' · '); }
 
+async function fetchFeatures(url, signal) {
+  const r = await fetch(url, { signal });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  const data = await r.json().catch(e => { if (e.name === 'AbortError') throw e; throw new Error('not GeoJSON'); });
+  if (!Array.isArray(data.features)) throw new Error(data.error?.message || 'not GeoJSON');
+  return _fixCoords(data);
+}
+const tiles = _loader(fetchFeatures);
+async function getTiles(def, bounds, zoom, signal, only, split = 0) {
+  const cap = def.maxFeatures ?? 1000, urlFor = t => String(_bboxUrl(def, _tileBounds(t), only));
+  const done = await Promise.allSettled(_tileList(bounds, zoom, urlFor, tiles.peek, cap).map(t => _loadSplit(t, urlFor, u => tiles.get(u, signal), cap, split)));
+  if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
+  const ok = done.filter(r => r.status === 'fulfilled'), bad = done.find(r => r.status === 'rejected');
+  if (bad && !ok.length) throw bad.reason;
+  return Object.assign(_mergeTiles(ok.flatMap(r => r.value), cap), bad ? { partial: bad.reason.message } : {}); // one failed square does not hold back the rest
+}
+
+// The heights are asked for by datum only. That is trusted only after the server's filtered answer has been seen to hold
+// every wanted row of an unfiltered one (a wrong column name or axis order would otherwise hide heights without a word).
+const filterOk = new Map(); // heights url -> true | false
+export async function _getHeights(jd, marks, load) {
+  const o = Object.assign({}, MARK_FIELDS, marks), want = [o.nzvd, o.avd];
+  const only = { field: jd.geomField || 'shape', clause: `${o.systemField} IN (${want.map(x => `'${String(x).replace(/'/g, "''")}'`).join(',')})` };
+  const state = jd.serverFilter === false ? false : filterOk.get(jd.url);
+  const soft = e => { if (e.name === 'AbortError') throw e; return null; };
+  if (state === false) return load();
+  if (state) { const got = await load(only).catch(soft); if (got) return got; filterOk.set(jd.url, false); return load(); }
+  const [all, some] = await Promise.all([load(), load(only).catch(soft)]);
+  if (!some) { filterOk.set(jd.url, false); return all; }
+  const key = f => JSON.stringify([f.properties?.[o.key], norm(f.properties?.[o.systemField]), f.properties?.[o.heightField]]);
+  const need = all.features.filter(f => want.map(norm).includes(norm(f.properties?.[o.systemField])));
+  if (!need.length || some.capped || some.partial || all.partial) return all; // nothing to judge by yet
+  const have = new Set(some.features.map(key)), ok = need.every(f => have.has(key(f)));
+  filterOk.set(jd.url, ok);
+  return ok ? some : all;
+}
+
+/** Label pictures of a layer that no feature shown uses any more, once there are more than `max`. */
+export function _staleLabels(ids, layer, fc, fields, max = 1200) {
+  const prefix = `lbl:${layer}:`, mine = ids.filter(id => id.startsWith(prefix));
+  if (mine.length <= max) return [];
+  const used = new Set((fc.features || []).flatMap(f => fields.map(k => prefix + String(f.properties?.[k]))));
+  return mine.filter(id => !used.has(id));
+}
+
 async function refresh(item) {
   const d = item.def, name = d.name || d.id, minz = d.minzoom ?? (d.type === 'wfs' ? 13 : 12), vis = _visibility(item, config, groupsOn());
-  const phase = d.join ? _markPhase(map.getZoom(), d, vis.heightsOnly) : map.getZoom() >= minz ? 'full' : '';
-  if (ctl.has(d.id)) ctl.get(d.id).abort();
-  if (!vis.heights) { setNote(name, ''); return; } // neither the layer's button nor its height button is on
-  if (!phase) { setNote(name, ''); return; } // too far out for this layer: nothing is fetched, and nothing is said
-  const c = new AbortController(); ctl.set(d.id, c);
+  const zoom = map.getZoom(), phase = d.join ? _markPhase(zoom, d, vis.heightsOnly) : zoom >= minz ? 'full' : '';
+  const old = ctl.get(d.id);
+  if (!vis.heights || !phase) { old?.abort(); setNote(name, ''); return; } // not switched on, or too far out
+  const c = new AbortController(); ctl.set(d.id, c); old?.abort();
   try {
-    const bounds = map.getBounds().toArray();
-    const get = async def => {
-      const r = await fetch(_bboxUrl(def, bounds), { signal: c.signal });
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      const data = await r.json().catch(() => { throw new Error('not GeoJSON'); });
-      if (!Array.isArray(data.features)) throw new Error(data.error?.message || 'not GeoJSON');
-      return _fixCoords(data);
-    };
-    if (!d.join) { map.getSource(item.src)?.setData(await get(d)); setNote(name, ''); return; }
-    // survey marks: the marks and their heights are two layers; one point per mark
-    const jd = Object.assign({}, d.join, { type: 'wfs', version: d.join.version ?? d.version, maxFeatures: d.join.maxFeatures ?? d.maxFeatures });
-    if (phase === 'heights') { // between the two zooms: only marks that have a height, from the heights layer alone (the rest of a mark is fetched when it is tapped)
-      const v = _markView('heights', null, await get(jd), d); map.getSource(item.src)?.setData(v.fc); setNote(name, v.note); return;
+    const bounds = map.getBounds().toArray(), signal = c.signal;
+    let data = null, heights = null, failed = '';
+    if (d.type !== 'wfs') data = await fetchFeatures(_bboxUrl(d, bounds), signal);
+    else if (!d.join) data = await getTiles(d, bounds, zoom, signal);
+    else {
+      // survey marks: the marks and their heights are two layers; one point per mark
+      const jd = Object.assign({}, d.join, { type: 'wfs', version: d.join.version ?? d.version, maxFeatures: d.join.maxFeatures ?? d.maxFeatures });
+      const getH = () => _getHeights(jd, d.marks, only => getTiles(jd, bounds, zoom, signal, only, 2)); // (heights are never left cut off if quarters can help)
+      if (phase === 'heights') heights = await getH();
+      else [data, heights] = await Promise.all([getTiles(d, bounds, zoom, signal), getH().catch(e => { if (e.name === 'AbortError') throw e; failed = e.message; return null; })]);
     }
-    let heightsFailed = '';
-    const [data, heights] = await Promise.all([get(d), get(jd).catch(e => { if (e.name === 'AbortError') throw e; heightsFailed = e.message; return null; })]);
-    const v = _markView('full', data, heights, d, heightsFailed); // (when the marks answer hit the limit: only the marks with a height)
-    map.getSource(item.src)?.setData(v.fc); setNote(name, v.note);
+    if (signal.aborted) return;
+    const source = map.getSource(item.src), parts = [...(data?.parts || [data]), ...(heights?.parts || [heights])], was = lastData.get(d.id);
+    // the same squares as are on the map already: nothing to redraw
+    if (source && !failed && was && was.source === source && was.phase === phase && was.parts.length === parts.length && was.parts.every((p, i) => p === parts[i])) { setNote(name, was.note); return; }
+    const view = d.join ? _markView(phase, data, heights, d, failed)
+      : { fc: data, note: data.capped ? 'Some features are not shown. Zoom in.' : '' };
+    const partial = data?.partial || heights?.partial;
+    source?.setData(view.fc); setNote(name, partial ? `Some areas did not load (${partial}). Move the map to retry.` : view.note);
+    if (!source) return;
+    lastData.set(d.id, { source: failed || partial ? null : source, phase, parts, note: view.note });
+    const lab = built.labels[d.id];
+    if (lab && map.listImages) _staleLabels(map.listImages(), d.id, view.fc, [lab.field, '_above', '_below']).forEach(id => map.removeImage(id));
   } catch (e) {
     if (e.name !== 'AbortError') setNote(name, 'failed: ' + e.message + (/fetch|network/i.test(e.message) ? ' (server may not allow browser access)' : ''));
   }
 }
 function refreshAll() {
   (built?.info || []).filter(i => VECTOR_FETCHED.has(i.def.type)).forEach(i => {
-    clearTimeout(timers.get(i.def.id)); timers.set(i.def.id, setTimeout(() => refresh(i), 350));
+    clearTimeout(timers.get(i.def.id)); timers.set(i.def.id, setTimeout(() => refresh(i), 150));
   });
+}
+
+// Opens the connections to the map servers early. Their addresses are only known from layers.json.
+const connected = new Set();
+export function _origins(cfg) {
+  const urls = [cfg?.basemap?.url, ...(cfg?.groups || []).flatMap(g => (g.layers || []).filter(l => l.type === 'wfs').flatMap(l => [l.url, l.join?.url]))];
+  return [...new Set(urls.map(u => { try { const x = new URL(resolve(u, cfg?.keys)); return x.protocol === 'https:' ? x.origin : null; } catch (e) { return null; } }).filter(Boolean))];
+}
+function preconnect() {
+  for (const href of _origins(config)) {
+    if (connected.has(href)) continue;
+    connected.add(href);
+    document.head.append(Object.assign(document.createElement('link'), { rel: 'preconnect', href, crossOrigin: 'anonymous' }));
+  }
 }
 
 // ---------- labels are drawn as small images, so no font server is needed and macrons etc. just work ----------
@@ -720,24 +789,31 @@ let picked = 0; // counts search picks, so a late location fix does not pull the
 function showSearch(on) {
   const box = $('map-search-box'), b = $('map-search-btn'), input = $('map-search-input');
   if (!box || box.hidden !== on) return;
-  if (on) closePanel();
+  if (on) { closePanel(); pin?.remove(); pin = null; }
   box.hidden = !on;
   b.setAttribute('aria-expanded', String(on));
   b.setAttribute('aria-label', on ? 'Close search' : 'Search jobs');
   input.value = ''; $('map-search-results').replaceChildren();
   if (on) input.focus(); else input.blur();
 }
+let searchSeq = 0, pin = null;
 function renderSearch() {
-  const q = $('map-search-input').value, found = _searchJobs(files, q);
+  const q = $('map-search-input').value, found = _searchJobs(files, q), seq = ++searchSeq;
   const item = (child) => { const li = document.createElement('li'); li.append(child); return li; };
-  const rows = (found || []).map(x => {
-    const b = document.createElement('button');
-    b.type = 'button'; b.textContent = x.label; b.onclick = () => pickJob(x);
-    return item(b);
-  });
-  if (q.trim() && !rows.length) rows.push(item(found ? 'No jobs match' : 'The job list has not loaded yet'));
-  $('map-search-results').replaceChildren(...rows);
-  $('map-search-results').scrollTop = 0;
+  const button = (text, go) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = text; b.onclick = go; return item(b); };
+  const draw = streets => { // jobs first, then addresses
+    const rows = (found || []).map(x => button(x.label, () => pickJob(x))).concat((streets || []).map(a => button(a.label, () => pickAddress(a))));
+    if (q.trim() && !rows.length) rows.push(item(streets ? 'No jobs or addresses match' : found ? 'No jobs match' : 'The job list has not loaded yet'));
+    $('map-search-results').replaceChildren(...rows);
+    $('map-search-results').scrollTop = 0;
+  };
+  draw(null);
+  if (q.trim()) addresses_search(q).then(streets => { if (streets && seq === searchSeq && !$('map-search-box').hidden) draw(streets); });
+}
+function pickAddress(a) {
+  showSearch(false); picked++; closePanel();
+  if (map && window.maplibregl?.Marker) pin = new window.maplibregl.Marker().setLngLat([a.lon, a.lat]).addTo(map);
+  pendingFocus = { lon: a.lon, lat: a.lat }; applyFocus();
 }
 /** Goes to the job and opens the same panel as a tap on it. */
 function pickJob(x) {
@@ -788,7 +864,8 @@ function applyConfig() {
   closePanel();
   loadNames(); // (first: drops the old names at once if the setting changed)
   built = _buildStyle(config, files, saved, meFC, selFC, nameStyle);
-  if (map) map.setStyle(built.style);
+  lastData.clear(); // a redrawn style starts with empty layers
+  if (map) { preconnect(); map.setStyle(built.style); refreshAll(); }
   renderChips();
 }
 
@@ -966,6 +1043,7 @@ function locate(centre) {
 export function map_shown() {
   const ml = window.maplibregl, box = $('map');
   if (!ml) { box.textContent = 'The map library did not load. Check your connection and reload.'; return; }
+  preconnect();
   loadNames();
   if (!map) {
     built = _buildStyle(config, files, groupsOn(), meFC, selFC, nameStyle);

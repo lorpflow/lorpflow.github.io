@@ -6,7 +6,7 @@
 //
 // The DWG itself is read by LibreDWG (WebAssembly, GPL-3: see web/vendor/libredwg/LICENSE.txt). Its own "to SVG" converter stops at the first thing it does not
 // know, so the drawing is built here entity by entity: one that cannot be drawn is counted in `scene.skipped` and the rest is still shown. Drawn in AutoCAD's
-// draw order, model space only, with line types and weights, hatch patterns, wipeouts, tables and leaders. Not drawn: 3D solids and regions, meshes, paper
+// draw order, the model and each paper layout, with line types and weights, hatch patterns, wipeouts, tables and leaders. Not drawn: 3D solids and regions, meshes, paper
 // space layouts and viewports, the pictures in image references (their frames are). Everything is flattened onto the plan.
 // Colours are the AutoCAD colour numbers on a white page (white / very light colours are darkened so they can be seen).
 
@@ -36,7 +36,7 @@ function read({ ld, types }, u8) {
     try { db.drawOrder = _drawOrder(ld, dwg); } catch { /* drawn in the order saved */ }
     try { version = ld.dwg_get_version_type(dwg)?.description || ''; } catch { /* not needed */ }
   } finally { if (dwg) try { ld.dwg_free(dwg); } catch { /* already gone */ } }
-  const scene = _scene(db);
+  const scene = _withSheets(db);
   scene.version = version;
   if (!scene.count) { // a file that opened but gave nothing to draw (damaged, an empty drawing, or only things that are not drawn here)
     const skipped = Object.entries(scene.skipped).map(([t, n]) => `${t} ×${n}`).join(', ');
@@ -261,13 +261,15 @@ export function _hatchLines(loops, defs, max = 6000) {
 }
 
 // ---------- the scene ----------
-const KINDS = { STROKE: 0, FILL: 1, TEXT: 2, POINT: 3, LINES: 4, ENDLESS: 5 };
+const KINDS = { STROKE: 0, FILL: 1, TEXT: 2, POINT: 3, LINES: 4, ENDLESS: 5, VIEW: 6 };
+/** Text written along a line type (a letter on a fence line), placed within each repeat of its dashes. */
+const _along = pattern => { let at = 0; const out = []; for (const e of pattern || []) { at += Math.abs(e.elementLength); if (e.elementTypeFlag & 2 && e.text) out.push({ at, s: e.text, h: e.scale || 1 }); } return out.length && at > 0 ? { period: at, out } : null; };
 /**
  * Turns the library's database into what is drawn: { items, layers, bounds, skipped, count }.
  * items: { k: kind, layer, color, b: [minx, miny, maxx, maxy], ... } in drawing coordinates, blocks already placed.
  *   STROKE: p = [x0, y0, x1, y1, ...]   FILL: loops = [[x0, y0, ...], ...] (filled even-odd)   TEXT: x, y, h, rot, lines, ha, va   POINT: x, y
  */
-export function _scene(db) {
+export function _scene(db, space) { // `space`: the handle of a paper-space block; left out for the model
   const layerList = (db?.tables?.LAYER?.entries || []).map(l => ({ name: String(l.name), aci: Number.isFinite(l.colorIndex) ? l.colorIndex : 7, visible: !(l.off || l.frozen || l.colorIndex < 0) }));
   const layers = new Map(layerList.map((l, i) => {
     const t = db.tables.LAYER.entries[i], rgb = !(l.aci >= 1 && l.aci <= 255) && Number.isFinite(t.color); // a true-colour layer
@@ -294,6 +296,7 @@ export function _scene(db) {
   // ctx: { layer, color } of the block insert being drawn (what "layer 0" and "by block" mean inside it), depth: how many blocks deep
   const ltypes = new Map((db?.tables?.LTYPE?.entries || []).map(t => [String(t.name).toUpperCase(), _dashes(t.pattern)]));
   const byHandle = new Map((db?.tables?.BLOCK_RECORD?.entries || []).map(b => [b.handle, b]));
+  const along = new Map((db?.tables?.LTYPE?.entries || []).map(t => [String(t.name).toUpperCase(), _along(t.pattern)]));
   const ltScale = db?.header?.LTSCALE > 0 ? db.header.LTSCALE : 1, arrow = (db?.header?.DIMASZ || 2.5) * (db?.header?.DIMSCALE || 1);
   const order = db?.drawOrder, rank = e => order.get(e.handle) ?? (parseInt(e.handle, 16) || 0);
   const ordered = list => (order?.size ? [...list].sort((a, b) => rank(a) - rank(b)) : list);
@@ -313,6 +316,8 @@ export function _scene(db) {
     const inside = { layer: ownLayer, color, ltype, lw: code }; // what "by block" means inside a block placed from here
     const dash = ltypes.get(ltype), pen = { w: lwPx(code) };
     if (dash) pen.d = dash.map(n => n * ltScale * (e.lineTypeScale || 1) * sc);
+    const words = along.get(ltype), k = ltScale * (e.lineTypeScale || 1) * sc;
+    if (words) pen.words = { period: words.period * k, out: words.out.map(t => ({ at: t.at * k, s: t.s, h: t.h * k })) };
     const draw = (pts, more) => { if (pts.length >= 4) { const q = P(pts); add({ k: KINDS.STROKE, ...base, ...pen, ...more, p: q }, q); } };
     const block = (blk, MM) => { for (const sub of ordered(blk.entities || [])) entity(sub, MM, inside, depth + 1); };
     const head = (tip, from, size) => { // an arrowhead at `tip`
@@ -329,12 +334,6 @@ export function _scene(db) {
       case 'LWPOLYLINE': {
         const v = (e.vertices || []).filter(pt);
         draw(_poly(v, !!(e.flag & 512)), e.constantWidth > 0 ? { gw: e.constantWidth * sc } : null);
-        break;
-      }
-      case 'POLYLINE2D': case 'POLYLINE3D': {
-        if (e.flag & (16 | 64)) { skip(e.type + ' mesh'); break; } // meshes and polyface meshes
-        const v = (e.vertices || []).filter(x => pt(x) && !(x.flag & 16)); // (16: a control point of a fitted curve)
-        draw(_poly(v, !!(e.flag & 1)));
         break;
       }
       case 'CIRCLE': if (pt(e.center) && e.radius > 0) draw(_arc(e.center.x, e.center.y, e.radius, 0, TAU)); break;
@@ -476,7 +475,27 @@ export function _scene(db) {
         }
         const at = e.textAnchor;
         if (e.hasMText && pt(at)) text(base, M, at.x, at.y, e.textHeight || 2.5, e.textRotation || 0, _plain(e.textContent), ['left', 'center', 'right'][e.textAlignmentType] || 'left', 'top', { wrap: e.textWidth });
-        else if (e.hasBlock) skip('MULTILEADER block');
+        else if (e.hasBlock) {
+          const c = e.blockContent, blk = c && byHandle.get(c.blockContentId), o = c?.position;
+          if (!blk || !pt(o) || depth >= 8) { skip('MULTILEADER block'); break; }
+          const co = Math.cos(c.rotation || 0), si = Math.sin(c.rotation || 0), sx = c.scale?.x || 1, sy = c.scale?.y || 1;
+          block(blk, _mul(M, [sx * co, sx * si, -sy * si, sy * co, o.x, o.y]));
+        }
+        break;
+      }
+      case 'POLYLINE2D': case 'POLYLINE3D': {
+        const v = e.vertices || [], m = e.meshMVertexCount, n = e.meshNVertexCount;
+        if (e.flag & 64) { // polyface: corner points, then faces naming them from 1 (a minus hides that edge)
+          const at = v.filter(p => p.flag & 64);
+          for (const face of v.filter(p => p.flag & 128 && !(p.flag & 64))) {
+            const ids = [0, 1, 2, 3].map(i => face['polyfaceIndex' + i]).filter(Boolean);
+            ids.forEach((id, i) => { const a = at[Math.abs(id) - 1], b = at[Math.abs(ids[(i + 1) % ids.length]) - 1]; if (id > 0 && a && b) draw([a.x, a.y, b.x, b.y]); });
+          }
+        } else if (e.flag & 16 && m > 1 && n > 1 && v.length >= m * n) { // a grid of m rows of n
+          for (let i = 0; i < m; i++) draw(v.slice(i * n, i * n + n).flatMap(p => [p.x, p.y]));
+          for (let j = 0; j < n; j++) draw(Array.from({ length: m }, (_, i) => v[i * n + j]).flatMap(p => [p.x, p.y]));
+        } else if (e.flag & 80) skip(e.type + ' mesh');
+        else draw(_poly(v.filter(x => pt(x) && !(x.flag & 16)), !!(e.flag & 1))); // (16: a control point of a fitted curve)
         break;
       }
       case 'MLINE': {
@@ -525,7 +544,7 @@ export function _scene(db) {
   // model space only: paper-space sheets are not drawn over it (unless there is nothing else)
   const paper = new Set([...blocks].filter(([name]) => name.startsWith('*PAPER_SPACE')).map(([, br]) => br.handle).filter(Boolean));
   const all = db?.entities || [], model = all.filter(e => !paper.has(e.ownerBlockRecordSoftId));
-  for (const e of ordered(model.length ? model : all)) {
+  for (const e of ordered(space ? byHandle.get(space)?.entities || [] : model.length ? model : all)) {
     if (e.type === 'ATTRIB') continue;                  // (drawn with its INSERT)
     try { entity(e, ID, { layer: '', color: '' }, 0); } catch { skip('error in ' + e.type); }
   }
@@ -568,9 +587,9 @@ export function _zoomAt(v, f, px, py, w, h) {
 const toScreen = (v, w, h, x, y) => [(x - v.cx) * v.zoom + w / 2, h / 2 - (y - v.cy) * v.zoom];
 
 /** Draws the scene on a 2D canvas context of size w x h (CSS pixels; any pixel ratio is set on the context before). `hidden`: names of layers not shown. */
-export function _draw(ctx, scene, v, w, h, hidden = new Set(), bg = '#ffffff') {
+export function _draw(ctx, scene, v, w, h, hidden = new Set(), nested = false) {
   ctx.save();
-  ctx.fillStyle = bg; ctx.fillRect(0, 0, w, h);
+  if (!nested) { ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, w, h); }
   ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.lineWidth = 1;
   const x0 = v.cx - w / 2 / v.zoom, x1 = v.cx + w / 2 / v.zoom, y0 = v.cy - h / 2 / v.zoom, y1 = v.cy + h / 2 / v.zoom;
   let open = null; // the colour of the path being collected: lines of one colour are drawn with one stroke()
@@ -580,6 +599,7 @@ export function _draw(ctx, scene, v, w, h, hidden = new Set(), bg = '#ffffff') {
     const b = it.b;
     if (hidden.has(it.layer)) continue;
     if (it.k === 2) { flush(); drawText(ctx, it, v, w, h, [x0, y0, x1, y1]); continue; }
+    if (it.k === 6) { flush(); if (!nested) drawViewport(ctx, scene, it, v, w, h, hidden); continue; }
     if (it.k !== 5 && (b[2] < x0 || b[0] > x1 || b[3] < y0 || b[1] > y1)) continue;
     if (it.k === 0 || it.k === 4 || it.k === 5) {
       if (it.k === 0 && (b[2] - b[0]) * v.zoom < 0.4 && (b[3] - b[1]) * v.zoom < 0.4) continue; // smaller than a pixel
@@ -598,6 +618,7 @@ export function _draw(ctx, scene, v, w, h, hidden = new Set(), bg = '#ffffff') {
       } else {
         move(it.p[0], it.p[1]);
         for (let i = 2; i < it.p.length; i += 2) line(it.p[i], it.p[i + 1]);
+        if (it.words) drawWords(ctx, it, v, w, h);
       }
     } else if (it.k === 1) {
       flush();
@@ -618,6 +639,51 @@ export function _draw(ctx, scene, v, w, h, hidden = new Set(), bg = '#ffffff') {
   }
   flush();
   ctx.restore();
+}
+
+/** Model space seen through a paper-space viewport: clipped to its rectangle, at its scale and twist. */
+function drawViewport(ctx, sheet, it, v, w, h, hidden) {
+  const c = Math.cos(it.t), sn = Math.sin(it.t), dx = it.vx + (v.cx - it.px) / it.s, dy = it.vy + (v.cy - it.py) / it.s;
+  const view = { cx: it.tx + dx * c + dy * sn, cy: it.ty - dx * sn + dy * c, zoom: v.zoom * it.s }; // the model point at the middle of the screen
+  const [ax, ay] = toScreen(v, w, h, it.b[0], it.b[3]), [bx, by] = toScreen(v, w, h, it.b[2], it.b[1]), d = it.t ? Math.ceil(Math.hypot(w, h)) : 0;
+  ctx.save();
+  ctx.beginPath(); ctx.rect(ax, ay, bx - ax, by - ay); ctx.clip();
+  if (d) { ctx.translate(w / 2, h / 2); ctx.rotate(-it.t); ctx.translate(-d / 2, -d / 2); }
+  _draw(ctx, { items: sheet.model }, view, d || w, d || h, hidden, true);
+  ctx.restore();
+}
+function drawWords(ctx, it, v, w, h) {
+  const { period, out } = it.words, p = it.p;
+  if (period * v.zoom < 30) return; // too crowded to read
+  let from = 0, drawn = 0;
+  for (let i = 0; i + 3 < p.length; i += 2) {
+    const len = Math.hypot(p[i + 2] - p[i], p[i + 3] - p[i + 1]), ux = (p[i + 2] - p[i]) / len, uy = (p[i + 3] - p[i + 1]) / len;
+    for (const t of out) for (let at = (Math.ceil((from - t.at) / period) * period + t.at) - from; at < len && drawn < 300; at += period, drawn++) {
+      const [x, y] = toScreen(v, w, h, p[i] + ux * at, p[i + 1] + uy * at), angle = Math.atan2(uy, ux);
+      ctx.save(); ctx.translate(x, y); ctx.rotate(-(Math.abs(angle) > Math.PI / 2 ? angle + Math.PI : angle));
+      ctx.font = `${Math.min(60, t.h * v.zoom / 0.72)}px Arial, sans-serif`; ctx.fillStyle = it.color; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(t.s, 0, 0); ctx.restore();
+    }
+    from += len;
+  }
+}
+
+/** The model and every paper-space layout that has something on it, as `scene.sheets`. */
+export function _withSheets(db) {
+  const scene = _scene(db), sheets = [];
+  const layouts = (db?.objects?.LAYOUT || []).filter(l => String(l.layoutName).toUpperCase() !== 'MODEL').sort((a, b) => a.tabOrder - b.tabOrder);
+  for (const l of layouts) {
+    const own = (db.tables?.BLOCK_RECORD?.entries || []).find(b => b.handle === l.paperSpaceTableId)?.entities || [];
+    const views = own.filter(e => e.type === 'VIEWPORT' && e.viewportId > 1 && e.width > 0 && e.height > 0 && e.viewHeight > 0).map(e => {
+      const c = e.viewportCenter, T = e.targetPoint || { x: 0, y: 0 }, at = e.displayCenter || { x: 0, y: 0 };
+      return { k: KINDS.VIEW, layer: e.layer || '0', color: '#000000', b: [c.x - e.width / 2, c.y - e.height / 2, c.x + e.width / 2, c.y + e.height / 2],
+        px: c.x, py: c.y, s: e.height / e.viewHeight, t: e.viewTwistAngle || 0, vx: at.x, vy: at.y, tx: T.x, ty: T.y };
+    });
+    const paper = _scene(db, l.paperSpaceTableId), items = [...views, ...paper.items];
+    if (!items.length) continue;
+    const bounds = items.reduce((a, { b }) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])], [Infinity, Infinity, -Infinity, -Infinity]);
+    sheets.push({ name: l.layoutName, items, bounds, fitBounds: bounds, layers: scene.layers, model: scene.items });
+  }
+  return Object.assign(scene, { sheets });
 }
 
 /** Lines no wider than `max` pixels, broken at spaces (MTEXT wraps to its box). */
@@ -668,6 +734,16 @@ export class DwgViewer {
     if (typeof ResizeObserver !== 'undefined') { this.ro = new ResizeObserver(() => this.resize()); this.ro.observe(container); }
     else { this.onResize = () => this.resize(); window.addEventListener('resize', this.onResize); }
     this.resize(true);
+    if (scene.sheets?.length) this.addSheetPicker(scene);
+  }
+  addSheetPicker(model) {
+    const pick = (this.picker = document.createElement('select'));
+    pick.setAttribute('aria-label', 'Layout');
+    pick.style.cssText = 'position:absolute;left:8px;top:8px;min-height:40px;max-width:60%;padding:0 8px;border-radius:8px;font:inherit';
+    for (const name of ['Model', ...model.sheets.map(s => s.name)]) pick.add(new window.Option(name));
+    pick.onchange = () => { this.scene = model.sheets[pick.selectedIndex - 1] || model; this.fit(); };
+    this.container.style.position ||= 'relative';
+    this.container.append(pick);
   }
   move(e) {
     const prev = this.pointers.get(e.pointerId);
@@ -722,6 +798,6 @@ export class DwgViewer {
   destroy() {
     this.gone = true;
     (this.offs || []).forEach(f => f()); this.ro?.disconnect(); if (this.onResize) window.removeEventListener('resize', this.onResize);
-    this.canvas.remove();
+    this.canvas.remove(); this.picker?.remove();
   }
 }
