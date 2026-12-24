@@ -47,6 +47,15 @@ button.link{border:0;background:none;color:var(--mut);text-decoration:underline;
 #qr svg{display:block;width:100%;height:auto}
 .warn{font-size:.9rem}
 /* work schedule tab */
+#gs-fab{position:absolute;right:1rem;bottom:2.6rem;z-index:2;width:3.5rem;height:3.5rem;padding:0;border:0;border-radius:50%;background:var(--acc);color:var(--on-acc);font-size:1.5rem;box-shadow:0 2px 8px #0006}
+html[data-restricted] #gs-fab{display:none}
+#gsedit{position:fixed;inset:0;z-index:20;display:flex;flex-direction:column;background:var(--bg);padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}#gsedit[hidden]{display:none}
+.gs-head,#gs-bar{flex:none;display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;padding:.5rem}.gs-head select{flex:1;min-width:0}
+#gs-bar p{flex:1 1 100%;margin:0}#gs-bar textarea{flex:1 1 100%;font:inherit}
+#gs-grid{flex:1;min-height:0;overflow:auto;background:#fff;color:#000;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#gs-grid table{table-layout:fixed;border-collapse:collapse;font:10pt/1.2 Arial,sans-serif}
+#gs-grid td{border:1px solid #ccc;height:2rem;padding:0 3px;overflow:hidden;white-space:pre-wrap;overflow-wrap:break-word}
+#gs-grid td.sel{outline:3px solid #0b5fff;outline-offset:-3px}
 #tab-sched{position:fixed;left:0;right:0;top:env(safe-area-inset-top);bottom:calc(var(--bar) + env(safe-area-inset-bottom));z-index:1;background:var(--bg);display:flex;flex-direction:column}
 #sched-empty{margin:2.5rem 1.25rem}
 .sched-bar{flex:none;display:flex;align-items:flex-end;gap:.5rem;padding:.5rem .6rem 0;border-bottom:1px solid var(--line);background:var(--bg)}
@@ -106,7 +115,7 @@ li.fli+li.fli .frow::before{content:"";position:absolute;top:0;left:4.35rem;righ
 #map-groups>*{pointer-events:auto}
 #map-groups::-webkit-scrollbar{display:none}
 .map-grp{flex:none;width:2.75rem;height:2.75rem;min-height:0;padding:0;border-radius:50%;display:grid;place-items:center;background:rgba(22,29,43,.88);color:#fff;border:1px solid rgba(255,255,255,.35);box-shadow:0 1px 4px rgba(0,0,0,.4)}
-.map-grp[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:var(--on-acc)}
+.map-grp[aria-pressed=true],#map-locate[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:var(--on-acc)}
 .map-grp svg{width:1.45rem;height:1.45rem;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .map-grp span{font-size:1.15rem;line-height:1;font-weight:700}
 #map-search{position:absolute;right:.6rem;top:.6rem;z-index:7}
@@ -161,6 +170,8 @@ li.fli+li.fli .frow::before{content:"";position:absolute;top:0;left:4.35rem;righ
 #video{position:fixed;inset:0;z-index:55;background:#000;color:#fff;display:flex;flex-direction:column;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}#video[hidden]{display:none}
 #video .vbar{display:flex;gap:.5rem;align-items:center;padding:.5rem}#video strong{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #video p{margin:0;padding:0 .5rem}#video video{flex:1;min-height:0;width:100%}
+#spinner{position:fixed;left:50%;top:50%;z-index:58;width:44px;height:44px;margin:-22px;border-radius:50%;border:4px solid #8886;border-top-color:#1a73e8;pointer-events:none;animation:spin .8s linear infinite,appear .1s .15s both}#spinner[hidden]{display:none}@keyframes spin{to{transform:rotate(1turn)}}@keyframes appear{from{opacity:0}}
+#nav-form.blink svg{animation:hsblink 1s step-end infinite;color:#d93025}@keyframes hsblink{50%{opacity:.15}}
 #imgzoom img{position:absolute;left:0;top:0;transform-origin:0 0;max-width:none;max-height:none;will-change:transform;-webkit-user-drag:none}
 #imgzoom-bar{position:absolute;left:0;right:0;top:0;display:flex;gap:.4rem;align-items:center;padding:calc(.5rem + env(safe-area-inset-top,0px)) .75rem .5rem;background:linear-gradient(#000a,#0000);z-index:1}#imgzoom-bar button{min-width:2.75rem;min-height:2.75rem;border-radius:.6rem;border:0;background:#fff3;color:#fff;font-size:1.1rem}#imgzoom-bar .iz-pct{margin-left:auto;color:#fff;font-variant-numeric:tabular-nums}
 #docs-media{flex:1;min-height:0;display:flex;flex-direction:column}
@@ -287,6 +298,7 @@ details.qerr summary{cursor:pointer}
 
   <section id="app" hidden>
     <div id="tab-sched">
+      <button id="gs-fab" type="button" aria-label="Edit sheet">&#9998;</button>
       <p id="sched-empty" class="hint" hidden></p>
       <div id="sched-bar" class="sched-bar" hidden>
         <div id="sched-tabs" role="tablist" aria-label="Weeks"></div>
@@ -332,7 +344,7 @@ details.qerr summary{cursor:pointer}
         <div id="map-search-box" hidden><input id="map-search-input" type="search" placeholder="Job number or address" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search" aria-label="Search jobs"><ul id="map-search-results" aria-live="polite"></ul></div>
         <button id="map-search-btn" type="button" class="map-grp" aria-label="Search jobs" title="Search jobs" aria-expanded="false"><svg class="s-open" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/></svg><svg class="s-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
       </div>
-      <button id="map-locate" aria-label="Centre on my location" title="Centre on my location"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button>
+      <button id="map-locate" aria-pressed="false" aria-label="Centre on my location" title="Centre on my location"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button>
       <p id="map-note" class="map-note" aria-live="polite"></p>
     </div>
     <div id="tab-dropbox" hidden>
@@ -356,16 +368,18 @@ details.qerr summary{cursor:pointer}
       <div id="map-panel-tabs" role="tablist" aria-label="Items at this spot" hidden></div>
       <div id="map-panel-body" role="tabpanel" tabindex="0"></div>
     </section>
+    <div id="gsedit" role="dialog" aria-label="Edit sheet" hidden></div>
     <nav id="bottom" aria-label="Main">
       <button id="nav-sched" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4M8 14h2M12 14h2M16 14h.01M8 17h2M12 17h2"/></svg><span>Schedule</span></button>
       <button id="nav-photos"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-2h6l2 2h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg><span>Photos</span></button>
-      <button id="nav-form"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4h6v3H9zM8.5 12.5l1.5 1.5 3-3M8.5 17.5h7"/></svg><span>Forms</span></button>
+      <button id="nav-form"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4h6v3H9zM9.75 12.5l1.5 1.5 3-3M8.5 17.5h7"/></svg><span>Forms</span></button>
       <button id="nav-maps"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6.5-6-6.5-11a6.5 6.5 0 0 1 13 0c0 5-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.5"/></svg><span>Maps</span></button>
       <button id="nav-dropbox"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h6l2 2.5h10V19H3z"/></svg><span>Dropbox</span></button>
       <button id="nav-settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg><span>Settings</span></button>
     </nav>
   </section>
 </main>
+<div id="spinner" role="status" aria-label="Loading" hidden></div>
 <div id="video" hidden>
   <div class="vbar"><button id="video-close">Close</button><strong id="video-name"></strong><button id="video-save">Save</button></div>
   <p id="video-msg" aria-live="polite"></p>

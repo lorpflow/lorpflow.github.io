@@ -93,7 +93,9 @@ const store = (mode, run) => new Promise((ok, no) => {
 });
 const DAY = 864e5;
 /** True when a day has passed since the file was last fetched or confirmed, or nothing is kept. */
-export async function addresses_due() { try { return !(Date.now() - (await store('readonly', s => s.get('checked'))) < DAY); } catch (e) { return true; } }
+let failedAt = 0; // a download that failed waits an hour, so it cannot run over and over and crowd out everything else
+export function addresses_failed() { failedAt = Date.now(); }
+export async function addresses_due() { if (Date.now() - failedAt < 36e5) return false; try { return !(Date.now() - (await store('readonly', s => s.get('checked'))) < DAY); } catch (e) { return true; } }
 export async function addresses_have(hash) {
   try {
     if ((await store('readonly', s => s.get('hash'))) !== hash) return false;

@@ -119,6 +119,23 @@ export function _searchJobs(texts, query, limit = 30) {
     .sort((a, b) => b.find.startsWith(q) - a.find.startsWith(q) || b.label.localeCompare(a.label, 'en-NZ', { numeric: true })).slice(0, limit);
 }
 
+let places = { files: null, map: new Map() };
+/** job number -> [lat, lon], from the job layers. */
+export function _jobPlaces(texts = files) {
+  if (places.files === texts) return places.map;
+  const map = new Map(), point = new Set();
+  for (const [name, text] of Object.entries(texts || {})) {
+    if (!/\.geojson$/i.test(name) || isCurrentJobsFile(name)) continue;
+    let fc; try { fc = JSON.parse(text); } catch (e) { continue; }
+    for (const f of fc?.features || []) {
+      const job = _jobId(f?.properties), c = job && _centre(f.geometry), pt = f?.geometry?.type === 'Point';
+      if (c && (!map.has(String(job)) || (pt && !point.has(String(job))))) { map.set(String(job), [c[1], c[0]]); if (pt) point.add(String(job)); }
+    }
+  }
+  places = { files: texts, map };
+  return map;
+}
+
 /** A single [lon, lat] to go to for any shape: the point itself, the middle of a line, or the centre of an area's outline. null if there is none. */
 export function _centre(g) {
   if (!g || !g.type) return null;
@@ -706,11 +723,17 @@ function jumpToMap(c) {
   if (nav) nav.click(); else map_shown();
   keepPanel = false;
 }
+// New Zealand and all its islands: Auckland and Campbell Islands in the south-west, up to the Kermadecs, east past 180° to the Chathams.
+export const NZ_BOUNDS = [[165, -53.2], [184.8, -28.8]];
+/** Longitude on the same side of 180° as the box, so the camera can be sent to the Chathams (-176.5 is 183.5). */
+export const _nzLon = lon => (lon < 0 ? lon + 360 : lon);
+
 function applyFocus() {
   if (!pendingFocus || !map) return;
   const f = pendingFocus; pendingFocus = null;
+  setFollow(false); // going to a job or address lets go of my location
   map.resize();
-  map.jumpTo({ center: [f.lon, f.lat], zoom: Math.max(map.getZoom(), 17) });
+  map.jumpTo({ center: [_nzLon(f.lon), f.lat], zoom: Math.max(map.getZoom(), 17) });
   const p = $('map-panel'), narrow = matchMedia('(max-width:699px)').matches;
   if (narrow && p && !p.hidden) map.panBy([0, p.offsetHeight / 2], { duration: 0 }); // the panel covers the lower part: put the job in the middle of what is left
 }
@@ -873,7 +896,7 @@ function applyConfig() {
 const ICONS = { // 24x24, stroked with the button's colour
   pin: '<path d="M12 21s-6.5-6.2-6.5-11a6.5 6.5 0 0 1 13 0c0 4.8-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.4"/>',
   drop: '<path d="M12 3.5s6 6.4 6 10.6a6 6 0 0 1-12 0C6 9.9 12 3.5 12 3.5z"/>',
-  contours: '<path d="M3 7.5c3-3 5 3 9 0s6-3 9 0"/><path d="M3 12.5c3-3 5 3 9 0s6-3 9 0"/><path d="M3 17.5c3-3 5 3 9 0s6-3 9 0"/>',
+  contours: '<path d="M3 17c-1.500-4 1-7.500 4.500-9.500C10 6 11 3.500 15 4c4.500.6 7 4.500 6 9-1 4.500-4.500 6.500-9 6.500-3.500 0-7.800 0-9-2.500z"/><path d="M6.500 15.500c-.7-2.500.8-4.300 3-5.500 2-1.100 2.800-2.800 5.300-2.500 2.800.4 4.200 2.800 3.500 5.500-.7 2.800-3 3.700-5.800 3.700-2.300 0-5.400.3-6-1.200z"/><path d="M11 13.500c-.3-1.500 1.800-3.300 3.500-2.800 1.300.4 1.400 2.100.4 3-1.100 1-3.600 1.100-3.9-.2z"/>',
   mark: '<path d="M12 4l8 15H4z"/><circle cx="12" cy="14" r="1.5" fill="currentColor"/>',
   height: '<path d="M5 6.5h14L12 19z"/>', // an upside-down triangle: the survey marks that have a height
   layers: '<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 12.5l9 5 9-5"/><path d="M3 16.5l9 5 9-5"/>',
@@ -1022,9 +1045,15 @@ export function map_pdf_source() {
 }
 
 // The blue dot follows the app's one live position (geo.js), so it moves as you walk; the locate button just centres on it.
+let following = false; // locked onto my location (the button is blue) until the map is moved by hand
+function setFollow(on) {
+  following = on;
+  $('map-locate')?.setAttribute('aria-pressed', String(on));
+}
 function showMe(f) {
   meFC = { type: 'FeatureCollection', features: [{ type: 'Feature', properties: { r0: f.acc / (78271.517 * Math.cos(f.lat * Math.PI / 180)) }, geometry: { type: 'Point', coordinates: [f.lon, f.lat] } }] };
   map?.getSource('me')?.setData(meFC);
+  if (following && map && !map.isEasing?.()) map.easeTo({ center: [_nzLon(f.lon), f.lat], duration: 500 }); // (not over a move still under way)
   if (locText.startsWith('Could not get your location')) { locText = ''; renderNote(); } // (the accuracy is no longer shown: only real problems are)
 }
 if (typeof window !== 'undefined') {
@@ -1034,10 +1063,10 @@ if (typeof window !== 'undefined') {
 function locate(centre) {
   geo_start();
   const at = picked;
-  const go = f => { showMe(f); if (centre && at === picked) map.easeTo({ center: [f.lon, f.lat], zoom: Math.max(map.getZoom(), 17), duration: 600 }); };
+  const go = f => { showMe(f); if (centre && at === picked) map.easeTo({ center: [_nzLon(f.lon), f.lat], zoom: Math.max(map.getZoom(), 17), duration: 600 }); };
   const f = geo_last();
   if (f) return go(f);
-  geo_current(15000, 30000).then(([lat, lon, , acc]) => go({ lat, lon, acc }), e => { locText = 'Could not get your location: ' + e; renderNote(); });
+  geo_current(15000, 30000).then(([lat, lon, , acc]) => go({ lat, lon, acc }), e => { setFollow(false); locText = 'Could not get your location: ' + e; renderNote(); });
 }
 
 export function map_shown() {
@@ -1049,7 +1078,7 @@ export function map_shown() {
     built = _buildStyle(config, files, groupsOn(), meFC, selFC, nameStyle);
     // No zoom buttons and no rotation: pinch / double-tap / scroll to zoom, drag to pan, north always up.
     try {
-      map = new ml.Map({ container: box, style: built.style, center: [173, -41], zoom: 4.5, attributionControl: false,
+      map = new ml.Map({ container: box, style: built.style, center: [173, -41], zoom: 4.5, maxBounds: NZ_BOUNDS, attributionControl: false,
         dragRotate: false, pitchWithRotate: false, touchPitch: false, maxZoom: 22, fadeDuration: 0 });
     } catch (e) { // MapLibre 6 needs WebGL2 and throws when the phone or browser has none
       map = null; built = null; box.textContent = 'The map needs WebGL2, which this browser does not provide (' + (e?.message || e) + ').'; return;
@@ -1072,7 +1101,8 @@ export function map_shown() {
       const list = ids.length ? _hits(map.queryRenderedFeatures([[e.point.x - 10, e.point.y - 10], [e.point.x + 10, e.point.y + 10]], { layers: ids }), built.info) : [];
       if (list.length) { openPanel(list, e.point); list.forEach(completeMark); } else closePanel(); // tapping empty map dismisses the panel
     });
-    $('map-locate').addEventListener('click', () => locate(true));
+    $('map-locate').addEventListener('click', () => { setFollow(true); locate(true); });
+      map.on('movestart', e => { if (e.originalEvent) setFollow(false); }); // a finger or mouse moved it; the app's own moves carry no event
     wirePanel();
     wireSearch();
     renderChips();

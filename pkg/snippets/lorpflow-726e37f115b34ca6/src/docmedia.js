@@ -164,14 +164,16 @@ export async function media_open(kind, bytes, name = '') {
         button('Layers', 'Show or hide layers', () => { if (panel.hidden) fill(); panel.hidden = !panel.hidden; }));
       if (scene.three) { // only drawings that hold heights
         const b = button('3D', 'Show in 3D', () => {
-          if (three) { three.destroy(); three = null; } else { view.style.position = 'relative'; three = new View3d(view, scene.three, off); view.append(panel); }
+          if (three) { three.destroy(); three = null; } else { three = new View3d(view, scene.three, off); }
           b.textContent = three ? '2D' : '3D';
         });
         bar.append(b);
         panel.addEventListener('change', () => three?.draw());
       }
       view.append(panel);
-      cur = { destroy() { three?.destroy(); v.destroy(); } };
+      const gone = v.destroy.bind(v);
+      v.destroy = () => { three?.destroy(); gone(); }; // closing the file closes the 3D view too
+      cur = v;
       return dwg_summary(scene);
     }
     throw new Error('This kind of file cannot be shown here.');
