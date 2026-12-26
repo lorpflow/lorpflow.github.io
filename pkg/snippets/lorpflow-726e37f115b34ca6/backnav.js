@@ -1,9 +1,7 @@
-// The phone's Back button (and the browser's back gesture) works inside the app:
-//  - each tab the person switches to is one step in the history, so Back returns to the tab before it;
-//  - each full-screen thing that opens over the app (the map info panel, the in-app camera, the document viewer, the photo mark-up, the sign-in scanner)
-//    is one step too, so Back closes it instead of leaving the app.
-// Nothing here knows how those screens open or close: it watches their `hidden` attribute, and closes one by pressing its own close button.
-// At the first tab with nothing open there is no step left, so Back leaves the app as it always did.
+// The phone's Back button (and back gesture) works inside the app and never leaves it. Each press does one thing:
+// close the topmost screen, or step back inside it (a folder, a document), or else return to the tab before. With nothing left, nothing happens.
+// The history holds just two entries, the first one and a "guard" above it. Back lands on the first, the app does its step, and goes forward
+// to the guard again. Nothing is added while handling Back: browsers skip entries added without a tap, which used to close the app.
 
 // Topmost first. `close` is the id of the button that closes (or steps back out of) the screen.
 const OVERLAYS = [
@@ -20,58 +18,41 @@ const OVERLAYS = [
 ];
 const TABS = ['sched', 'photos', 'form', 'maps', 'dropbox', 'settings'];
 
-let ignore = 0;      // popstate events caused by this module's own history.back(): not acted on
-let restoring = false; // a tab button pressed by this module (Back), which must not add a step
-
 const el = id => document.getElementById(id);
-const open = () => OVERLAYS.filter(o => { const e = el(o.id); return e && !e.hidden && (!o.tab || o.tab === currentTab()); });
 const currentTab = () => TABS.find(t => { const e = el('tab-' + t); return e && !e.hidden; }) || TABS[0];
-const here = () => ({ lf: 1, tab: currentTab(), n: open().length });
-const depth = () => (history.state && history.state.lf ? history.state.n : 0);
+const top = () => OVERLAYS.find(o => { const e = el(o.id); return e && !e.hidden && (!o.tab || o.tab === currentTab()); });
+const visited = []; // tabs to go back through
+let last, stepping = false;
 
-function skipNextPop() {
-  ignore++;
-  setTimeout(() => { ignore = 0; }, 600); // (a go() that had nowhere to go never fires an event: do not swallow a later real one)
+/** On a tap: puts the guard entry there if it is not. */
+function arm() {
+  if (stepping || globalThis.navigator?.userActivation?.isActive === false) return;
+  if (!history.state?.lfGuard) history.pushState({ lfGuard: 1 }, '');
 }
 
-/** Something opened or closed: keep the history one step per open screen. */
-function sync() {
-  const n = open().length, d = depth();
-  if (n > d) history.pushState({ ...here(), n }, '');
-  else if (n < d) { skipNextPop(); history.go(n - d); }
+function step() {
+  const open = top();
+  if (open) return el(open.close)?.click();
+  const tab = visited.pop();
+  if (tab) el('nav-' + tab)?.click();
 }
 
 function onPop(e) {
-  if (ignore > 0) { ignore--; return; }
-  // (an entry without our mark is the very first one: the address was tidied after sign-in and that dropped the mark)
-  const st = e.state && e.state.lf ? e.state : { tab: TABS[0], n: 0 };
-  // close what the step we went back to no longer has
-  while (open().length > st.n) {
-    const top = open()[0];
-    el(top.close)?.click();
-    if (!el(top.id).hidden) {
-      // it stayed open (the document viewer went one document back): that was its step, so put the step back
-      history.pushState({ ...here(), n: open().length }, '');
-      return;
-    }
-  }
-  if (st.tab !== currentTab() && open().length === 0) {
-    restoring = true;
-    try { el('nav-' + st.tab)?.click(); } finally { restoring = false; }
-  }
+  if (e.state?.lfGuard) return; // arrived back on the guard
+  stepping = true;
+  try { step(); } finally { stepping = false; last = currentTab(); history.go(1); }
 }
 
 export function back_nav_init() {
   if (typeof history === 'undefined') return;
-  history.replaceState(here(), '');
+  history.replaceState({ lfBase: 1 }, '');
+  last = currentTab();
   window.addEventListener('popstate', onPop);
-  const nav = el('bottom');
-  nav?.addEventListener('click', () => {
-    if (restoring) return;
+  window.addEventListener('click', arm, true);
+  window.addEventListener('touchend', arm, true);
+  el('bottom')?.addEventListener('click', () => {
     const tab = currentTab();
-    if (!open().some(o => !o.tab) && (!history.state || history.state.tab !== tab)) history.pushState({ ...here(), n: 0 }, '');
-    sync(); // (a tab that was left inside a folder gets its step back)
+    if (!stepping && tab !== last) { visited.push(last); if (visited.length > 20) visited.shift(); }
+    last = tab;
   });
-  const watch = new MutationObserver(sync);
-  for (const o of OVERLAYS) { const e = el(o.id); if (e) watch.observe(e, { attributes: true, attributeFilter: ['hidden'] }); }
 }

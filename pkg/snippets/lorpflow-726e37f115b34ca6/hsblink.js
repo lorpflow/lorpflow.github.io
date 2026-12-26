@@ -1,6 +1,7 @@
 // The Forms button blinks until a Health & Safety (Field) form has been finished today near where this phone is.
 import { geo_start, geo_last } from './geo.js';
 import { _jobPlaces } from './map.js';
+import { stick_watch } from './stickman.js';
 
 const BASE = [-36.586813, 174.694688]; // CM7V+7V Orewa: no reminder here
 const NEAR_FORM = 2500, NEAR_BASE = 200; // metres
@@ -46,4 +47,5 @@ export function hs_watch() {
   document.addEventListener('visibilitychange', update);
   setInterval(update, 60000); // (a new day starts it blinking again)
   update();
+  stick_watch(); // a stick figure may climb up and point at the flashing button
 }

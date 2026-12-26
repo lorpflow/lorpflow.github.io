@@ -7,6 +7,7 @@
 // pulldata(), today()/now() in expressions and other non-XPath-1.0 functions.
 
 import { geo_current } from './geo.js';
+import { vault_get, vault_put } from './vault.js';
 const NS_JR = 'http://openrosa.org/javarosa';
 const CONTROLS = new Set(['input', 'select', 'select1', 'trigger', 'upload', 'range', 'rank']);
 const $ = id => document.getElementById(id);
@@ -91,6 +92,40 @@ export function nzTime(d) {
   return { stamp: `${p.year}${p.month}${p.day}-${p.hour}${p.minute}`, display: `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute} ${p.timeZoneName}` };
 }
 
+// ---------- half-filled forms ----------
+// The phone can close the app at any moment (the camera or a map app is in front), so what has been typed is saved, encrypted, on every change and put back
+// when the form is opened again the same day. { form file: { day, values: { path: text }, page } }
+const DRAFTS = 'form_drafts';
+let store = { get: () => vault_get(DRAFTS), put: text => vault_put(DRAFTS, text) };
+let drafts = {}, draftsLoaded = null, draftsRead = false, saveWarned = false;
+/** Tests: where drafts are kept ({ get(), put(text) }). Forgets what is in memory, as a restart of the app does. */
+export function _setDraftStore(s) { store = s; drafts = {}; draftsLoaded = null; draftsRead = saveWarned = false; }
+const nzDay = () => nzTime(new Date()).stamp.slice(0, 8);
+
+function loadDrafts() {
+  return (draftsLoaded ||= (async () => {
+    let saved = {};
+    try { saved = JSON.parse((await store.get()) || '{}'); } catch { /* none, or not readable: start fresh */ }
+    for (const [name, d] of Object.entries(saved)) if (d?.day === nzDay() && !(name in drafts)) drafts[name] = d;
+    draftsRead = true;
+    if (view && !view.dirty && drafts[view.name]) start();
+  })());
+}
+function persist() {
+  const write = () => store.put(JSON.stringify(drafts)); // (the text is taken as things are now, not when the write gets its turn)
+  return (draftsRead ? new Promise(done => done(write())) : loadDrafts().then(write)).catch(() => {
+    if (saveWarned) return;
+    saveWarned = true;
+    const b = $('form-root'); b?.prepend(make('p', 'qerr', 'This phone will not save your answers as you go. Finish the form before leaving the app.'));
+  });
+}
+function keepDraft(name, d) {
+  if (d) drafts[name] = { day: nzDay(), ...d }; else delete drafts[name];
+  persist();
+}
+/** Rust calls this once a submitted form is safely stored: only now is its draft removed from the phone. */
+export function form_saved() { persist(); }
+
 // ---------- tick boxes in two columns ----------
 // The choices of a select / select1 question go in one or two columns, whichever reads best: two columns that line up (the second column starts at the same
 // place on every row; it need not be the middle of the screen: the first column is only as wide as its longest choice), the split chosen so the list is as short
@@ -154,9 +189,10 @@ const signature = (f, name) => (f[name] || '') + '\u0001' +
 const titleOf = xml => /<h:title>([^<]*)<\/h:title>/.exec(xml || '')?.[1] || '';
 
 function wire() {
+  loadDrafts();
   if (wired) return; wired = true;
   $('form-pick').addEventListener('change', e => { sel = e.target.value; localStorage.setItem('xform_sel', sel); start(); });
-  $('form-update').addEventListener('click', start);
+  $('form-update').addEventListener('click', () => { keepDraft(sel, null); start(); }); // "Update now" gives a fresh form
 }
 
 export function set_forms(next) {
@@ -209,13 +245,14 @@ function start() {
   root.replaceChildren();
   const csvs = {};
   Object.keys(files).filter(n => /\.csv$/i.test(n)).forEach(n => { csvs[n.toLowerCase()] = files[n]; });
-  try { view = buildView(files[sel], csvs, start); view.name = sel; root.append(view.el); }
+  const name = sel, saved = drafts[name];
+  try { view = buildView(files[name], csvs, start, saved?.day === nzDay() ? saved : null, d => keepDraft(name, d)); view.name = name; root.append(view.el); }
   catch (e) { view = null; root.textContent = 'This form could not be shown: ' + e.message; }
 }
 
 // ---------- the form ----------
 
-function buildView(xml, csvs, restart) {
+function buildView(xml, csvs, restart, draft, keep) {
   const dom = new DOMParser().parseFromString(xml, 'text/xml');
   if (dom.getElementsByTagName('parsererror').length) throw new Error('the XML could not be read');
   const head = kid(dom.documentElement, 'head'), body = kid(dom.documentElement, 'body'), model = kid(head, 'model');
@@ -287,6 +324,16 @@ function buildView(xml, csvs, restart) {
     else if (b.preload === 'uid') n.textContent = 'uuid:' + uuid();
   });
 
+  // answers saved before the app was closed
+  const pathOf = n => { const p = []; for (let x = n; x && x !== doc.documentElement; x = x.parentNode) p.unshift(x.localName); return p.join('/'); };
+  let restored = 0;
+  for (const [path, v] of Object.entries(draft?.values || {})) {
+    const n = nodeAt('/' + formId + '/' + path);
+    if (n && !n.children.length) { n.textContent = v; restored++; }
+  }
+  // (choice lists may depend on calculated answers: work those out before the questions are drawn)
+  if (restored) bindOf.forEach((b, n) => { if (b.calculate) n.textContent = str(b.calculate, n); });
+
   // relevance (a node is relevant only if all its ancestors are)
   const relevantIn = (n, memo) => {
     if (memo.has(n)) return memo.get(n);
@@ -324,7 +371,7 @@ function buildView(xml, csvs, restart) {
   }
 
   // controls
-  const state = { dirty: false };
+  const state = { dirty: restored > 0 };
   const controls = [], groups = [];
   let uid = 0;
   const typeErr = (t, v) => (t === 'int' && !/^-?\d+$/.test(v) ? 'Enter a whole number'
@@ -343,7 +390,7 @@ function buildView(xml, csvs, restart) {
     if (hint) wrap.append(make('p', 'hint', hint));
     const err = make('p', 'qerr'); err.setAttribute('role', 'alert');
     const ctl = { kind, node, bind: b, wrap, err, rebuild: null };
-    const set = v => { node.textContent = v; state.dirty = true; refresh(); };
+    const set = v => { node.textContent = v; state.dirty = true; refresh(); remember(); };
 
     if (kind === 'input') {
       const t = b.type || 'string';
@@ -366,7 +413,8 @@ function buildView(xml, csvs, restart) {
         if (!multi) inp.type = { date: 'date', time: 'time', dateTime: 'datetime-local' }[t] || 'text';
         if (t === 'int') inp.inputMode = 'numeric';
         if (t === 'decimal') inp.inputMode = 'decimal';
-        inp.value = node.textContent;
+        const local = iso => { const d = new Date(iso), p = n => String(n).padStart(2, '0'); return Number.isNaN(d.getTime()) ? '' : `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; };
+        inp.value = t === 'dateTime' && node.textContent ? local(node.textContent) : node.textContent;
         inp.addEventListener('input', () => set(t === 'dateTime' && inp.value ? new Date(inp.value).toISOString() : inp.value));
         wrap.append(inp);
       }
@@ -530,6 +578,16 @@ function buildView(xml, csvs, restart) {
   }
   function show(i) { cur = i; pages.forEach((p, k) => p.classList.toggle('on', k === i)); updateNav(); }
 
+  // what has been answered (and when the form was started), for the draft
+  function remember() {
+    if (!state.dirty) return;
+    const values = {};
+    controls.forEach(c => { const v = c.node.textContent; if (v !== '' && !c.bind.calculate) values[pathOf(c.node)] = v; });
+    const answered = Object.keys(values).length > 0;
+    bindOf.forEach((b, n) => { if (b.preload === 'timestamp' && b.pp !== 'end') values[pathOf(n)] = n.textContent; });
+    keep?.(answered ? { values, page: cur } : null);
+  }
+
   function refresh() {
     const memo = new Map();
     bindOf.forEach((b, n) => { if (b.calculate) n.textContent = str(b.calculate, n); });
@@ -561,6 +619,7 @@ function buildView(xml, csvs, restart) {
     document.dispatchEvent(new CustomEvent('xform-submit', {
       detail: { json: JSON.stringify({ form_id: formId, form_title: title, instance_id: instanceId, time_display: t.display, time_stamp: t.stamp, answers, xml: xmlOut }) },
     }));
+    delete drafts[view?.name]; // the next form starts empty; the saved copy stays until Rust says this one is stored (form_saved)
     // Rust makes the PDF and sends everything in the background (its progress shows in the status line at the top): a fresh form is ready now
     restart();
     globalThis.scrollTo?.(0, 0);
@@ -568,9 +627,9 @@ function buildView(xml, csvs, restart) {
   next.onclick = () => {
     const v = visible(), pos = v.indexOf(cur), bad = check(pages[cur]);
     if (bad) { bad.wrap.scrollIntoView?.({ block: 'center' }); return; }
-    if (pos < v.length - 1) show(v[pos + 1]); else submit();
+    if (pos < v.length - 1) { show(v[pos + 1]); remember(); } else submit();
   };
-  back.onclick = () => { const v = visible(); show(v[v.indexOf(cur) - 1]); };
+  back.onclick = () => { const v = visible(); show(v[v.indexOf(cur) - 1]); remember(); };
 
   const el = make('div', 'xform');
   nav.append(back, prog, next);
@@ -583,6 +642,14 @@ function buildView(xml, csvs, restart) {
     el.insertBefore(d, pages[0]);
   }
   show(visible()[0] ?? 0);
+  if (restored) {
+    if (visible().includes(draft.page)) show(draft.page);
+    const note = make('div', 'banner'), again = make('button', '', 'Start again');
+    again.type = 'button';
+    again.onclick = () => { keep?.(null); restart(); };
+    note.append(make('span', '', 'Your unfinished answers were put back.'), again);
+    el.insertBefore(note, el.children[1]);
+  }
   return Object.defineProperty({ el, prefillJob, renderNotes }, 'dirty', { get: () => state.dirty });
 }
 

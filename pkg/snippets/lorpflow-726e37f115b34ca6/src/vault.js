@@ -62,6 +62,12 @@ export function vault_put(name, text) {
   chain = run.catch(() => {});
   return run;
 }
+/** One entry, decrypted, or undefined when there is none. Waits for saves already queued. */
+export async function vault_get(name) {
+  await chain;
+  const d = await db(), rec = await req(d.transaction(DATA).objectStore(DATA).get(name));
+  return rec ? open(name, rec) : undefined;
+}
 export function vault_del(name) {
   const run = chain.then(async () => { const d = await db(); await req(d.transaction(DATA, 'readwrite').objectStore(DATA).delete(name)); });
   chain = run.catch(() => {});

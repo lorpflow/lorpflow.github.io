@@ -1,4 +1,4 @@
-// Reading and editing Google Sheets (Sheets API v4).  Wired in so far: `sheets_check` (Settings > Check Google Sheet). HANDOVER.md has the setup.
+// Reading and editing Google Sheets (Sheets API v4).  Used by the sheet editor (sheetedit.js). HANDOVER.md has the setup.
 //
 //   const key = JSON.parse(text of the service account's .json key file);
 //   const sheets = new SheetsClient({ tokens: new ServiceAccount(key) });
@@ -281,10 +281,3 @@ export class SheetsClient {
   }
 }
 const enc = s => encodeURIComponent(s);
-
-/** Settings > Check Google Sheet: signs in and reads the sheet's name and tabs; changes nothing. `text` = {"sheet": address or id, "key": the key file}. */
-export async function sheets_check(text) {
-  const { sheet, key } = JSON.parse(text);
-  const found = await new SheetsClient({ tokens: new ServiceAccount(key) }).meta(sheetIdFromUrl(sheet));
-  return `Connected to “${found.title}”. Tabs: ${found.sheets.map(s => s.title).join(', ')}`;
-}

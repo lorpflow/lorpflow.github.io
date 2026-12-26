@@ -444,7 +444,7 @@ export function _buildStyle(cfg, fileTexts, saved, me, sel, names) {
         }
         default: return;
       }
-      info.push({ group: g.id, def: Object.assign({}, d, { url }, jobsLayer ? { jobsLayer: true } : {}, d.join ? { join: Object.assign({}, d.join, { url: resolve(d.join.url, keys) }) } : {}), ids, hids, src });
+      info.push({ group: g.id, def: Object.assign({}, d, { url }, d.token ? { token: resolve(d.token, keys) } : {}, jobsLayer ? { jobsLayer: true } : {}, d.join ? { join: Object.assign({}, d.join, { url: resolve(d.join.url, keys) }) } : {}), ids, hids, src });
     });
   });
 
